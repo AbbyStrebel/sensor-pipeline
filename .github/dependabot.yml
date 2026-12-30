@@ -1,0 +1,9 @@
+# Keeps pinned GitHub Actions (full-SHA pins) current. Dependabot understands
+# the "# vN" comment next to each SHA and rewrites both together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
