@@ -19,6 +19,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Guard security-sensitive workflow and dependency-lock invariants.
+  dependency-policy:
+    name: CI dependency policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate CI dependency pins
+        shell: bash
+        run: python3 test_tools/test_ci_dependencies.py
+
+  dependency-lock-smoke:
+    name: Locked Python install (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+
+      - name: Install locked on-target dependencies
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/lock-smoke"
+          "$RUNNER_TEMP/lock-smoke/bin/python" -m pip install --quiet \
+            --no-cache-dir --require-hashes -r requirements/on-target-build.txt
+          "$RUNNER_TEMP/lock-smoke/bin/python" -m pip install --quiet \
+            --no-cache-dir --require-hashes --no-build-isolation -r requirements/on-target.txt
+          "$RUNNER_TEMP/lock-smoke/bin/python" -c \
+            'import pytest_embedded, pytest_embedded_idf, pytest_embedded_serial_esp'
+
   # ---------------------------------------------------------------------------
   # Build the real firmware for every supported target. Proves the hardware-
   # facing code and component wiring compile with the pinned, stable ESP-IDF
@@ -34,7 +76,7 @@ jobs:
       matrix:
         target: [esp32, esp32c6]
     container:
-      image: espressif/idf:release-v5.5
+      image: espressif/idf@sha256:77359a7c40cec2d74f358380d4d0c4b28a77426e9a41d403106ab4460cd8ef1a # release-v5.5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -65,7 +107,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      image: espressif/idf:release-v5.5
+      image: espressif/idf@sha256:77359a7c40cec2d74f358380d4d0c4b28a77426e9a41d403106ab4460cd8ef1a # release-v5.5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -158,7 +200,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     container:
-      image: espressif/idf:release-v5.5
+      image: espressif/idf@sha256:77359a7c40cec2d74f358380d4d0c4b28a77426e9a41d403106ab4460cd8ef1a # release-v5.5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -208,7 +250,7 @@ jobs:
       matrix:
         target: [esp32, esp32c6]
     container:
-      image: espressif/idf:release-v5.5
+      image: espressif/idf@sha256:77359a7c40cec2d74f358380d4d0c4b28a77426e9a41d403106ab4460cd8ef1a # release-v5.5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -325,11 +367,11 @@ jobs:
   # first-class without requiring both to be present.
   #
   # SECURITY: self-hosted + public repo is only safe if this job runs
-  # exclusively on trusted events. It is therefore:
+  # exclusively on trusted events. It remains disabled while isolated runner
+  # hardware is unavailable. When hardware is acquired, it is still:
   #   - gated to push events on main of THIS repo (never PRs, never forks),
   #   - opt-in: only runs when the repo variable ON_TARGET_ENABLED == 'true'.
-  #     Set it once a labeled self-hosted runner is online; until then the job
-  #     is skipped instead of queueing for 24h and cancelling every main run,
+  #     Keep that variable unset until an isolated, labeled runner is ready,
   #   - Pi/SBC-friendly: it does NOT build; it downloads the prebuilt bundle
   #     for its target from the `package` job, flashes it, runs pytest-embedded.
   # See docs/self-hosted-runner.md for runner setup + hardening.
@@ -370,11 +412,17 @@ jobs:
           mkdir -p bundle/extracted
           tar -xzf bundle/*.tar.gz -C bundle/extracted --strip-components=1
 
-      - name: Set up Python deps for pytest-embedded
+      - name: Set up locked Python deps for pytest-embedded
         shell: bash
         run: |
-          python3 -m pip install --user --quiet \
-            pytest-embedded pytest-embedded-serial-esp pytest-embedded-idf
+          on_target_venv="$RUNNER_TEMP/sensor-pipeline-on-target-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ matrix.target }}"
+          printf 'ON_TARGET_VENV=%s\n' "$on_target_venv" >> "$GITHUB_ENV"
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 11), sys.version'
+          python3 -m venv "$on_target_venv"
+          "$on_target_venv/bin/python" -m pip install --quiet \
+            --no-cache-dir --require-hashes -r requirements/on-target-build.txt
+          "$on_target_venv/bin/python" -m pip install --quiet \
+            --no-cache-dir --require-hashes --no-build-isolation -r requirements/on-target.txt
 
       - name: Flash prebuilt bundle
         shell: bash
@@ -387,7 +435,12 @@ jobs:
         # --app-path points at the extracted bundle so pytest-embedded can find
         # the flashed binaries' metadata; the board is already flashed above.
         run: |
-          python3 -m pytest -v \
+          "$ON_TARGET_VENV/bin/python" -m pytest -v \
             --target ${{ matrix.target }} \
             --port "$BOARD_PORT" \
             --app-path "$GITHUB_WORKSPACE/bundle/extracted"
+
+      - name: Remove on-target virtual environment
+        if: always()
+        shell: bash
+        run: rm -rf -- "$ON_TARGET_VENV"
