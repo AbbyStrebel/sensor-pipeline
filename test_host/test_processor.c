@@ -16,6 +16,7 @@
 
 #include "unity.h"
 
+#include <float.h>
 #include <math.h>
 #include <stddef.h>
 
@@ -192,6 +193,68 @@ static void test_window_of_one_is_passthrough(void)
     TEST_ASSERT_FLOAT_WITHIN(1e-5F, -7.0F, out);
 }
 
+static void test_maximum_window_averages_all_samples(void)
+{
+    processor_filter_t f;
+    float              out = 0.0F;
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, PROCESSOR_MAX_WINDOW));
+
+    for (size_t i = 0U; i < PROCESSOR_MAX_WINDOW; ++i) {
+        TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, (float)(i + 1U), &out));
+    }
+
+    TEST_ASSERT_EQUAL_UINT(PROCESSOR_MAX_WINDOW, f.count);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5F, ((float)PROCESSOR_MAX_WINDOW + 1.0F) / 2.0F, out);
+}
+
+static void test_reinitialization_resets_accumulated_state(void)
+{
+    processor_filter_t f;
+    float              out = 0.0F;
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, 3U));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 10.0F, &out));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 20.0F, &out));
+
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, 2U));
+    TEST_ASSERT_EQUAL_UINT(0U, f.count);
+    TEST_ASSERT_EQUAL_UINT(0U, f.head);
+    TEST_ASSERT_EQUAL_DOUBLE(0.0, f.running_sum);
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, -4.0F, &out));
+    TEST_ASSERT_EQUAL_FLOAT(-4.0F, out);
+}
+
+static void test_long_ring_buffer_wrap_retains_latest_window(void)
+{
+    processor_filter_t f;
+    float              out    = 0.0F;
+    const size_t       window = 8U;
+    const size_t       pushes = 1000U;
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, window));
+
+    for (size_t i = 1U; i <= pushes; ++i) {
+        TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, (float)i, &out));
+    }
+
+    TEST_ASSERT_EQUAL_UINT(window, f.count);
+    TEST_ASSERT_EQUAL_UINT(pushes % window, f.head);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5F, 996.5F, out);
+}
+
+static void test_finite_numerical_boundaries_remain_finite(void)
+{
+    processor_filter_t f;
+    float              out = 0.0F;
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, 2U));
+
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, FLT_MAX, &out));
+    TEST_ASSERT_EQUAL_FLOAT(FLT_MAX, out);
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, -FLT_MAX, &out));
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, out);
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, FLT_MIN, &out));
+    TEST_ASSERT_TRUE(isfinite(out));
+    TEST_ASSERT_FLOAT_WITHIN(FLT_MAX * 1e-6F, -FLT_MAX / 2.0F, out);
+}
+
 void run_runtime_safety_tests(void);
 
 int main(void)
@@ -208,6 +271,10 @@ int main(void)
     RUN_TEST(test_average_before_window_fills);
     RUN_TEST(test_steady_state_slides_over_window);
     RUN_TEST(test_window_of_one_is_passthrough);
+    RUN_TEST(test_maximum_window_averages_all_samples);
+    RUN_TEST(test_reinitialization_resets_accumulated_state);
+    RUN_TEST(test_long_ring_buffer_wrap_retains_latest_window);
+    RUN_TEST(test_finite_numerical_boundaries_remain_finite);
     run_runtime_safety_tests();
     return UNITY_END();
 }

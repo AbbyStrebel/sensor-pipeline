@@ -133,21 +133,19 @@ jobs:
         working-directory: test_host
         run: make valgrind
 
-      - name: Coverage report
+      - name: Coverage report and regression gate
         shell: bash
         working-directory: test_host
         run: |
           make coverage
-          # Emit a machine-readable report for the artifact.
-          gcovr --root .. --filter '../components/processor/' \
-                --xml coverage.xml --txt
+          test -s coverage.xml
 
       - name: Upload coverage report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-xml
           path: test_host/coverage.xml
-          if-no-files-found: warn
+          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
   # Build the API documentation with Doxygen and publish it as an artifact.
