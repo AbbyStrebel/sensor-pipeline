@@ -131,8 +131,9 @@ plus traceability data:
 ├── bootloader.bin  partition-table.bin  <app>.bin   # flashable set
 ├── flash_args  flasher_args.json                     # offsets + flash settings
 ├── <app>.elf  <app>.map                              # debug symbols / memory map
+├── LICENSE                                            # canonical Apache-2.0 license
 ├── SHA256SUMS                                         # integrity
-├── manifest.json                                      # git commit/ref, IDF ver, target, timestamps
+├── manifest.json                                      # git/build provenance, including exact-build IDF version
 └── flash.sh                                           # ./flash.sh [PORT] to flash it all
 ```
 
