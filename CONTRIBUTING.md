@@ -21,8 +21,8 @@ and a pull request:
    ```
    Then open the PR against `main` on GitHub.
 5. **CI runs automatically** on the PR (see `.github/workflows/ci.yml`):
-   firmware build, host unit tests, AddressSanitizer/UBSan, valgrind, and
-   coverage. All checks must pass.
+   firmware builds, host unit tests, AddressSanitizer/UBSan, valgrind, coverage,
+   lint, packaging, and package-integrity checks. All checks must pass.
 6. **Merge when green.** Keep `main` always releasable.
 
 Branch name prefixes: `feat/`, `fix/`, `docs/`, `chore/`.
@@ -71,7 +71,13 @@ make -C test_host coverage
 # Lint gate (static analysis + formatting):
 pre-commit run --all-files   # clang-format + cppcheck + hygiene
 ./tools/cppcheck.sh          # cppcheck alone
+bash test_tools/test_clang_tidy.sh
 idf.py build && ./tools/clang-tidy.sh   # clang-tidy (needs the compile DB)
+
+# Package tooling and a real bundle:
+bash test_tools/test_package.sh
+./tools/package.sh
+python3 test_tools/test_package_integrity.py dist/<app>-<target>-<gitref>.tar.gz
 
 # API docs (optional locally; built in CI):
 make docs
@@ -111,7 +117,7 @@ as a CI artifact. The bundle contains everything needed to flash a bare board
 plus traceability data:
 
 ```
-<app>-<gitref>/
+<app>-<target>-<gitref>/
 ├── bootloader.bin  partition-table.bin  <app>.bin   # flashable set
 ├── flash_args  flasher_args.json                     # offsets + flash settings
 ├── <app>.elf  <app>.map                              # debug symbols / memory map
@@ -124,12 +130,18 @@ Build it locally anytime:
 
 ```sh
 . "$IDF_PATH/export.sh" && idf.py build
-./tools/package.sh          # -> dist/<app>-<gitref>/ and a .tar.gz
+./tools/package.sh          # -> dist/<app>-<target>-<gitref>/ and matching .tar.gz
+python3 test_tools/test_package_integrity.py dist/<app>-<target>-<gitref>.tar.gz
 ```
 
-**To publish a GitHub Release**, push a version tag. The `release` CI job (the
-only job with `contents: write`, and it runs *only* on `v*` tags) builds the
-bundle and attaches it to a Release:
+Replace the angle-bracketed values with the bundle's actual app, target, and
+Git ref when running the integrity checker.
+
+**To publish a GitHub Release**, push a version tag. The tag workflow waits for
+successful host tests, lint, and both target packaging jobs. Its single
+`release` job (the only job with `contents: write`, and only on `v*` tags)
+downloads and publishes the exact package artifacts from those jobs without
+rebuilding them:
 
 ```sh
 git tag -a v0.1.0 -m "v0.1.0"
