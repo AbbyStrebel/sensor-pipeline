@@ -86,11 +86,9 @@ fail:
     }
     if (config_mutex != NULL) {
         vSemaphoreDelete(config_mutex);
-        config_mutex = NULL;
     }
     if (queue != NULL) {
         vQueueDelete(queue);
-        queue = NULL;
     }
     s_config.lock   = NULL;
     s_config.window = 0U;
