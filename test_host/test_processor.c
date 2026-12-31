@@ -218,7 +218,7 @@ static void test_reinitialization_resets_accumulated_state(void)
     TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, 2U));
     TEST_ASSERT_EQUAL_UINT(0U, f.count);
     TEST_ASSERT_EQUAL_UINT(0U, f.head);
-    TEST_ASSERT_EQUAL_DOUBLE(0.0, f.running_sum);
+    TEST_ASSERT_TRUE(f.running_sum == 0.0);
     TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, -4.0F, &out));
     TEST_ASSERT_EQUAL_FLOAT(-4.0F, out);
 }
