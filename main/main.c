@@ -14,6 +14,7 @@ void app_main(void)
     ESP_LOGI(TAG, "sensor-pipeline starting");
     int rc = app_core_start();
     if (rc != 0) {
-        ESP_LOGE(TAG, "app_core_start failed: %d", rc);
+        ESP_LOGE(TAG, "startup failed (%d); pipeline remains stopped", rc);
+        return;
     }
 }

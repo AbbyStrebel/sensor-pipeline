@@ -9,6 +9,7 @@
 #define pdPASS 1
 
 #define portMAX_DELAY UINT32_MAX
+#define pdMS_TO_TICKS(milliseconds) ((TickType_t)(milliseconds))
 
 typedef int      BaseType_t;
 typedef uint32_t TickType_t;

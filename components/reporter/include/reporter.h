@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include <stddef.h>
 
@@ -54,16 +55,27 @@ int reporter_config_init(reporter_config_t *config, SemaphoreHandle_t lock, size
 int reporter_config_update_window(reporter_config_t *config, size_t window);
 
 /**
- * @brief Create and start the reporter task.
+ * @brief Create a dormant reporter task.
  *
- * The initial configuration is read and validated before task creation.
+ * The initial configuration is read and validated before task creation. The
+ * task does not access @p in_queue or @p config until reporter_activate() is
+ * called. On success, the caller owns the returned dormant task and may delete
+ * it during startup rollback.
  *
  * @param in_queue  queue to receive samples from (must not be NULL).
  * @param config    initialised shared configuration (must not be NULL).
+ * @param task      receives the created task handle (must not be NULL).
  * @return 0 on success, non-zero for invalid configuration, a mutex failure,
- *         or task-creation failure.
+ *         or task-creation failure. On failure, @p task is set to NULL.
  */
-int reporter_start(QueueHandle_t in_queue, reporter_config_t *config);
+int reporter_create(QueueHandle_t in_queue, reporter_config_t *config, TaskHandle_t *task);
+
+/**
+ * @brief Activate a reporter task after the startup transaction commits.
+ *
+ * @param task  dormant task returned by reporter_create().
+ */
+void reporter_activate(TaskHandle_t task);
 
 #ifdef __cplusplus
 }

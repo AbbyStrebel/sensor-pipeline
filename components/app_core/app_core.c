@@ -16,6 +16,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include "esp_log.h"
 
@@ -27,41 +28,71 @@ static const char *TAG = "app_core";
 /** Default moving-average window the reporter starts with. */
 #define DEFAULT_WINDOW 8
 
-/* Statically owned shared objects. Static storage (not stack) because these
- * must outlive app_core_start() — the tasks use them for the program's life. */
+/* Statically owned shared config. Static storage (not stack) because the
+ * reporter uses it for the program's life after startup commits. */
 static reporter_config_t s_config;
 
 int app_core_start(void)
 {
-    /* Create the queue that carries samples from sampler -> reporter. Each slot
-     * is sizeof(sample_t); FreeRTOS allocates the backing storage. */
-    QueueHandle_t queue = xQueueCreate(QUEUE_LENGTH, sizeof(sample_t));
+    QueueHandle_t     queue         = NULL;
+    SemaphoreHandle_t config_mutex  = NULL;
+    TaskHandle_t      reporter_task = NULL;
+    TaskHandle_t      sampler_task  = NULL;
+
+    /* Every fallible operation completes before either task is activated. */
+    queue = xQueueCreate(QUEUE_LENGTH, sizeof(sample_t));
     if (queue == NULL) {
         ESP_LOGE(TAG, "failed to create queue");
-        return 1;
+        goto fail;
     }
 
-    /* Create the mutex guarding the shared config. A FreeRTOS mutex has
-     * priority inheritance, which avoids priority inversion. */
-    s_config.lock = xSemaphoreCreateMutex();
-    if (s_config.lock == NULL) {
+    config_mutex = xSemaphoreCreateMutex();
+    if (config_mutex == NULL) {
         ESP_LOGE(TAG, "failed to create config mutex");
-        return 1;
-    }
-    s_config.window = DEFAULT_WINDOW;
-
-    /* Start the consumer first so it is ready and blocked on the (empty) queue
-     * before the producer begins sending. */
-    int rc = reporter_start(queue, &s_config);
-    if (rc != 0) {
-        return rc;
+        goto fail;
     }
 
-    rc = sampler_start(queue);
-    if (rc != 0) {
-        return rc;
+    if (reporter_config_init(&s_config, config_mutex, DEFAULT_WINDOW) != 0) {
+        ESP_LOGE(TAG, "failed to initialize reporter config");
+        goto fail;
     }
+
+    if (reporter_create(queue, &s_config, &reporter_task) != 0) {
+        goto fail;
+    }
+
+    if (sampler_create(queue, &sampler_task) != 0) {
+        goto fail;
+    }
+
+    /* Commit: activation cannot fail, and reporter is made ready first. */
+    reporter_activate(reporter_task);
+    sampler_activate(sampler_task);
 
     ESP_LOGI(TAG, "pipeline running (queue_len=%d, window=%d)", QUEUE_LENGTH, DEFAULT_WINDOW);
     return 0;
+
+fail:
+    /* Dormant tasks cannot touch shared resources, so deleting tasks before
+     * their dependencies makes rollback safe on both single- and dual-core
+     * targets. */
+    if (sampler_task != NULL) {
+        vTaskDelete(sampler_task);
+        sampler_task = NULL;
+    }
+    if (reporter_task != NULL) {
+        vTaskDelete(reporter_task);
+        reporter_task = NULL;
+    }
+    if (config_mutex != NULL) {
+        vSemaphoreDelete(config_mutex);
+        config_mutex = NULL;
+    }
+    if (queue != NULL) {
+        vQueueDelete(queue);
+        queue = NULL;
+    }
+    s_config.lock   = NULL;
+    s_config.window = 0U;
+    return 1;
 }

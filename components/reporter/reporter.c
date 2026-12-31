@@ -22,8 +22,13 @@ static const char *TAG = "reporter";
  *  never starved; the reporter catches up while the sampler sleeps. */
 #define REPORTER_PRIORITY 4
 
-static QueueHandle_t      s_in_queue;
-static reporter_config_t *s_config;
+typedef struct {
+    QueueHandle_t      in_queue;
+    reporter_config_t *config;
+    size_t             initial_window;
+} reporter_context_t;
+
+static reporter_context_t s_context;
 
 static int read_window(reporter_config_t *config, size_t *window)
 {
@@ -80,17 +85,12 @@ int reporter_config_update_window(reporter_config_t *config, size_t window)
 
 static void reporter_task(void *arg)
 {
-    (void)arg;
+    (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-    processor_filter_t filter;
-    size_t             current_window;
-    if (read_window(s_config, &current_window) != 0) {
-        ESP_LOGE(TAG, "failed to read initial window");
-        vTaskDelete(NULL);
-        return;
-    }
-
-    processor_status_t status = processor_filter_init(&filter, current_window);
+    reporter_context_t *context = (reporter_context_t *)arg;
+    processor_filter_t  filter;
+    size_t              current_window = context->initial_window;
+    processor_status_t  status         = processor_filter_init(&filter, current_window);
     if (status != PROCESSOR_OK) {
         ESP_LOGE(TAG, "failed to initialize filter: %d", (int)status);
         vTaskDelete(NULL);
@@ -103,12 +103,12 @@ static void reporter_task(void *arg)
         /* Block until a sample arrives. portMAX_DELAY = wait forever; while
          * blocked, this task consumes zero CPU and the scheduler runs others.
          * This is the heart of event-driven RTOS design: don't poll, block. */
-        if (xQueueReceive(s_in_queue, &s, portMAX_DELAY) != pdTRUE) {
+        if (xQueueReceive(context->in_queue, &s, portMAX_DELAY) != pdTRUE) {
             continue;
         }
 
         size_t w;
-        if (read_window(s_config, &w) != 0) {
+        if (read_window(context->config, &w) != 0) {
             ESP_LOGW(TAG, "failed to read config; keeping window %u", (unsigned)current_window);
         } else if (w != current_window) {
             status = processor_filter_init(&filter, w);
@@ -133,9 +133,12 @@ static void reporter_task(void *arg)
     }
 }
 
-int reporter_start(QueueHandle_t in_queue, reporter_config_t *config)
+int reporter_create(QueueHandle_t in_queue, reporter_config_t *config, TaskHandle_t *task)
 {
-    if (in_queue == NULL || config == NULL) {
+    if (task != NULL) {
+        *task = NULL;
+    }
+    if (in_queue == NULL || config == NULL || task == NULL) {
         ESP_LOGE(TAG, "null arg");
         return 1;
     }
@@ -146,16 +149,24 @@ int reporter_start(QueueHandle_t in_queue, reporter_config_t *config)
         return 1;
     }
 
-    s_in_queue = in_queue;
-    s_config   = config;
+    s_context.in_queue       = in_queue;
+    s_context.config         = config;
+    s_context.initial_window = initial_window;
 
-    BaseType_t ok =
-        xTaskCreate(reporter_task, "reporter", REPORTER_STACK_WORDS, NULL, REPORTER_PRIORITY, NULL);
+    TaskHandle_t created = NULL;
+    BaseType_t   ok      = xTaskCreate(reporter_task, "reporter", REPORTER_STACK_WORDS, &s_context,
+                                       REPORTER_PRIORITY, &created);
     if (ok != pdPASS) {
         ESP_LOGE(TAG, "failed to create reporter task");
         return 1;
     }
 
-    ESP_LOGI(TAG, "reporter started (window=%u)", (unsigned)initial_window);
+    *task = created;
     return 0;
+}
+
+void reporter_activate(TaskHandle_t task)
+{
+    ESP_LOGI(TAG, "reporter started (window=%u)", (unsigned)s_context.initial_window);
+    (void)xTaskNotifyGive(task);
 }

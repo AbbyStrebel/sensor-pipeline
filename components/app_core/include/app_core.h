@@ -10,7 +10,15 @@
 extern "C" {
 #endif
 
-/** @brief Build the pipeline and start all tasks. Returns 0 on success. */
+/**
+ * @brief Build and start the complete sensor pipeline transactionally.
+ *
+ * On success, both tasks and their shared resources remain active for the
+ * application lifetime. On failure, neither task is activated and every queue,
+ * mutex, and dormant task created by this call is deleted.
+ *
+ * @return 0 on success, non-zero when startup fails.
+ */
 int app_core_start(void);
 
 #ifdef __cplusplus
