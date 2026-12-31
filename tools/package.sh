@@ -5,6 +5,7 @@
 #   - bootloader.bin, partition-table.bin, <app>.bin  (the flashable set)
 #   - flash_args, flasher_args.json                   (offsets + flash settings)
 #   - <app>.elf, <app>.map                            (debug symbols / memory map)
+#   - LICENSE                                          (Apache-2.0 license)
 #   - SHA256SUMS                                       (integrity)
 #   - manifest.json                                   (build metadata / traceability)
 #   - flash.sh                                        (one-command flash helper)
@@ -43,22 +44,34 @@ done
 OUT_BASE="${1:-$ROOT/dist}"
 
 FA_JSON="$BUILD/flasher_args.json"
+PROVENANCE_JSON="$BUILD/build_provenance.json"
+LICENSE_FILE="$ROOT/LICENSE"
 if [ ! -f "$FA_JSON" ]; then
   echo "error: $FA_JSON not found. Run 'idf.py build' first." >&2
   exit 1
 fi
+for required_input in "$PROVENANCE_JSON" "$LICENSE_FILE"; do
+  if [ ! -f "$required_input" ] || [ -L "$required_input" ]; then
+    echo "error: required regular file not found: $required_input" >&2
+    exit 1
+  fi
+done
 
 # Derive and validate names/metadata before creating or replacing any output.
-# Pass the metadata path as an argument so spaces and quotes stay data.
-if ! METADATA="$(python3 - "$FA_JSON" <<'PY'
+# Pass metadata paths as arguments so spaces and quotes stay data.
+if ! METADATA="$(python3 - "$FA_JSON" "$PROVENANCE_JSON" <<'PY'
 import json
 from pathlib import PurePosixPath
 import re
 import sys
 
 path = sys.argv[1]
+provenance_path = sys.argv[2]
 safe_segment = re.compile(r"[A-Za-z0-9._+-]+")
 safe_offset = re.compile(r"(?:0x)?[0-9A-Fa-f]+")
+idf_version_pattern = re.compile(
+    r"v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][0-9A-Za-z][0-9A-Za-z._+-]*)?"
+)
 
 
 def fail(message):
@@ -127,12 +140,33 @@ actual_files = {PurePosixPath(filename).name for filename in flash_files.values(
 if actual_files != expected_files:
     fail("flash_files does not name the complete distributable firmware set")
 
-print(f"{app_name}\t{target}")
+try:
+    with open(provenance_path, encoding="utf-8") as handle:
+        provenance = json.load(handle)
+except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    fail(f"cannot read build provenance {provenance_path}: {error}")
+if not isinstance(provenance, dict):
+    fail("build provenance must be a JSON object")
+if set(provenance) != {"schema_version", "project", "target", "idf_version"}:
+    fail("build provenance does not match the required schema")
+if (not isinstance(provenance["schema_version"], int)
+        or isinstance(provenance["schema_version"], bool)
+        or provenance["schema_version"] != 1):
+    fail("unsupported build provenance schema_version")
+if provenance["project"] != app_name:
+    fail("build provenance project does not match build metadata")
+if provenance["target"] != target:
+    fail("build provenance target does not match build metadata")
+idf_version = provenance["idf_version"]
+if not isinstance(idf_version, str) or idf_version_pattern.fullmatch(idf_version) is None:
+    fail("invalid build provenance idf_version")
+
+print(f"{app_name}\t{target}\t{idf_version}")
 PY
 )"; then
   exit 1
 fi
-IFS=$'\t' read -r APP_NAME TARGET <<< "$METADATA"
+IFS=$'\t' read -r APP_NAME TARGET IDF_VERSION <<< "$METADATA"
 
 if [ -n "$EXPECTED_TARGET" ] && [ "$TARGET" != "$EXPECTED_TARGET" ]; then
   echo "error: build target $TARGET does not match expected target $EXPECTED_TARGET" >&2
@@ -155,7 +189,6 @@ done
 
 GIT_COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 GIT_REF="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo unknown)"
-IDF_VERSION="$(idf.py --version 2>/dev/null | head -1 || echo unknown)"
 BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 OUT="$OUT_BASE/${APP_NAME}-${TARGET}-${GIT_REF}"
@@ -200,9 +233,10 @@ import os
 for offset, path in d["flash_files"].items():
     print(f"{offset} {os.path.basename(path)}")
 PY
-# --- Debug artifacts ---
+# --- Debug artifacts and license ---
 cp "$BUILD/${APP_NAME}.elf"                            "$OUT/${APP_NAME}.elf"
 cp "$BUILD/${APP_NAME}.map"                            "$OUT/${APP_NAME}.map"
+cp "$LICENSE_FILE"                                     "$OUT/LICENSE"
 
 # --- flash.sh: one-command flash helper (reads flash_args) ---
 cat > "$OUT/flash.sh" <<EOF

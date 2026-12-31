@@ -304,11 +304,12 @@ jobs:
   # ---------------------------------------------------------------------------
   # On a version tag (v*), promote the already-tested bundles to one GitHub
   # Release. This is the ONLY job granted contents: write, and it only runs
-  # after host tests, lint, and every package matrix leg succeed.
+  # after dependency policy, every lock-smoke architecture, host tests, lint,
+  # and every package matrix leg succeed.
   # ---------------------------------------------------------------------------
   release:
     name: Publish GitHub Release
-    needs: [host-tests, lint, package]
+    needs: [dependency-policy, dependency-lock-smoke, host-tests, lint, package]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10

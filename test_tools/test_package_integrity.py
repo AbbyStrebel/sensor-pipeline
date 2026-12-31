@@ -13,6 +13,9 @@ import tarfile
 
 SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
 SAFE_SEGMENT_RE = re.compile(r"[A-Za-z0-9._+-]+")
+IDF_VERSION_RE = re.compile(
+    r"v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][0-9A-Za-z][0-9A-Za-z._+-]*)?"
+)
 
 
 class IntegrityError(Exception):
@@ -79,6 +82,13 @@ def validate_checksums(checksum_data, file_data, expected_names):
 
 
 def validate_manifest(manifest, file_data, expected_payload):
+    idf_version = manifest.get("idf_version")
+    require(
+        isinstance(idf_version, str)
+        and IDF_VERSION_RE.fullmatch(idf_version) is not None,
+        "manifest.json: invalid or missing idf_version",
+    )
+
     files = manifest.get("files")
     require(isinstance(files, dict), "manifest.json: files must be an object")
     require(set(files) == expected_payload,
@@ -190,6 +200,7 @@ def validate_archive(archive_path):
             "flasher_args.json",
             f"{project}.elf",
             f"{project}.map",
+            "LICENSE",
             "flash.sh",
             "manifest.json",
             "SHA256SUMS",
@@ -203,6 +214,14 @@ def validate_archive(archive_path):
         }
         require(members[child_names["flash.sh"]].mode & 0o111 != 0,
                 "flash.sh is not executable")
+        try:
+            canonical_license = (
+                Path(__file__).resolve().parent.parent / "LICENSE"
+            ).read_bytes()
+        except OSError as error:
+            raise IntegrityError(f"cannot read canonical LICENSE: {error}") from error
+        require(file_data["LICENSE"] == canonical_license,
+                "LICENSE does not match the repository canonical LICENSE")
 
         validate_checksums(
             file_data["SHA256SUMS"],
