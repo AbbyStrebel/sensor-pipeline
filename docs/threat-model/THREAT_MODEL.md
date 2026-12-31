@@ -97,7 +97,7 @@ Likelihood and impact are rough (L/M/H) and reflect this project's current state
 | T-20 | T | Anyone with physical access reflashes arbitrary firmware over USB/UART. Secure Boot v2 is not enabled. | F7, F9 | [verified: `docs/phase-5-plan.md` is "PLAN ONLY"] | M / L now |
 | T-21 | I | A flash dump exposes firmware and any stored data. Flash encryption is not enabled. No secrets are on the device today. | F7 | [verified: `sdkconfig.defaults` has no security options; steering says secrets go in encrypted NVS later]. | M / L now |
 | T-22 | D | If `reporter` falls behind, `sampler` drops samples (`xQueueSend` with timeout 0) and logs a warning per drop. The drop is deliberate and visible, but there is no test for it, and the per-drop warning can flood the UART at 10 Hz. | internal | [verified: `sampler.c`]. Flood behavior is [assumption]. | L / L |
-| T-23 | T / D | **Non-finite input poisons the filter permanently.** `processor_filter_push` keeps a `double running_sum`. One `NaN` or `Inf` sample makes the sum non-finite, and subtracting it later never restores it, so the output stays `NaN` until the filter is re-initialized. Unreachable today (the source is a sine wave). Reachable once a real sensor or any external input feeds `sampler`. | internal | [verified by reading `processor.c` and **reproduced**: a small native program that pushes `NaN` (or `Inf`), then 20 finite samples of `2.0`, still prints `nan`]. No host test covers non-finite input [verified: `test_host/test_processor.c` test list]. | M / M (after real sensor) |
+| T-23 | T / D | **Non-finite input could poison the moving-average state.** A `NaN` or infinite sample would make `running_sum` non-finite if accepted. `processor_filter_push` now rejects `NaN`, `+Inf`, and `-Inf` before mutating the ring buffer or output, so later finite samples continue from the last valid state. Reporter logs the rejected push and does not log an invalid smoothed value. | internal | [verified: `processor.c` checks `isfinite(in)` before state mutation; `test_processor.c` checks state/output preservation and finite recovery for empty, partially filled, full, and wrapped filters; `test_runtime_safety.c` checks reporter logging and output suppression]. | M / M (after real sensor) |
 | T-24 | T / D | **Invalid reporter configuration or an unchecked processor failure could leave the filter unusable or consume uninitialized output.** Reporter startup now validates the window, prepares the initial filter before task creation, and propagates failure to the application transaction. Invalid or lock-failed updates retain the last valid configuration; failed filter re-initialization retains the active filter; and failed pushes produce no output. | internal | [verified by reading `reporter.c`, `processor.c`, `app_core.c`, and native Unity tests that inject initial-init, re-init, and push failures]. | L now / M later |
 
 ### Not modeled yet (out of scope for this pass)
@@ -126,7 +126,7 @@ Statuses: **Mitigated** (control exists, verified), **Open** (proposed), **Accep
 | T-11 | Accept | Source is public. | Accepted | None needed. |
 | T-20, T-21 | Accept for now | Phase 5 handles both. Revisit before any real data or a deployed device. | Accepted | Re-rate when a real sensor or credentials are added. |
 | T-22 | Accept | Visible drop is by design. Consider rate-limiting the log if it becomes noisy. | Accepted | Optional on-target test. |
-| T-23 | Mitigate | Reject or skip non-finite samples in `processor_filter_push` (return a new error code), or recompute the sum from the buffer. | Open | **Proposed host tests:** push `NaN`, then 8 finite samples, and assert the output is finite again; same for `+Inf`. Run under the existing ASan/UBSan and valgrind jobs. |
+| T-23 | Mitigate | Reject `NaN`, `+Inf`, and `-Inf` in `processor_filter_push` before any state or output mutation; reporter checks the status, logs failure, and skips output. | Mitigated | Native Unity tests cover rejection and finite recovery with empty, partially filled, full, and wrapped ring-buffer states. Runtime tests cover reporter observability and output suppression. Existing ASan/UBSan, valgrind, and coverage jobs run these tests. |
 | T-24 | Mitigate | Reporter startup validates configuration and prepares the filter before task creation; rejected runtime updates preserve the last valid state; every processor init/push status is checked before state or output is used. | Mitigated | Native Unity tests cover processor range boundaries and bad re-init preservation, reporter config validation/locking, injected initial-init/re-init/push failures, transactional app cleanup, and task-create failure. |
 
 ## 4. Did we do a good job?
@@ -135,14 +135,14 @@ This is a first pass by one author with AI help. Treat it as a draft to challeng
 
 - [ ] A second reviewer (preferably a different model, and ideally the maintainer) challenges the model with the prompt in [`REVIEW_PROMPT.md`](REVIEW_PROMPT.md).
 - [ ] Someone with admin rights fills in the **Unknown** and **[not verifiable]** items (branch protection, rulesets, Actions permissions, fork-PR approval policy).
-- [ ] T-23 is turned into a failing host test (already reproduced by hand). T-24 is reproduced the same way before either is fixed.
+- [x] T-23 has host regression tests for all non-finite float classes across empty, partially filled, full, and wrapped filter states, plus reporter handling.
 - [ ] Revisit this document when any of these change: a network feature, a real sensor, the first registered runner, Phase 5, a new workflow.
 
 ### Suggested order of work
 
 1. Settings check (T-01, T-07): cheap, and it decides how severe T-01 really is.
 2. Pin actions and the container (T-02, T-03) and add Dependabot.
-3. Reproduce and fix T-23 and T-24 with host tests.
+3. Keep the T-23 and T-24 host regression tests in the required test gates.
 4. Policy test for the workflow (T-01 to T-05).
 5. Make `release` promote the tested artifact (T-05).
 6. Runner hardening (T-09) before registering a runner.

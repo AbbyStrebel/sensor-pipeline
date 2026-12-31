@@ -12,6 +12,7 @@
 #include "sampler.h"
 #include "unity.h"
 
+#include <math.h>
 #include <string.h>
 
 static void assert_events(const fake_freertos_event_t *expected, size_t count)
@@ -268,6 +269,24 @@ static void test_reporter_task_skips_output_when_filter_push_fails(void)
     TEST_ASSERT_FALSE(has_log_format("seq=%u raw=%.3f smoothed=%.3f"));
 }
 
+static void test_reporter_task_logs_and_skips_non_finite_sample(void)
+{
+    reporter_config_t config;
+    TaskHandle_t      task   = NULL;
+    sample_t          sample = {.seq = 10U, .value = NAN};
+    fake_freertos_reset();
+    fake_processor_reset();
+    TEST_ASSERT_EQUAL_INT(0, reporter_config_init(&config, fake_freertos_mutex(), 4U));
+    TEST_ASSERT_EQUAL_INT(0, reporter_create(fake_freertos_queue(), &config, &task));
+    fake_freertos_set_receive_sample(&sample);
+    reporter_activate(task);
+
+    TEST_ASSERT_EQUAL_INT(FAKE_TASK_RUN_STOPPED, fake_freertos_run_task(task));
+    TEST_ASSERT_EQUAL_UINT(1U, fake_processor_push_calls());
+    TEST_ASSERT_TRUE(has_log_format("filter push failed: %d"));
+    TEST_ASSERT_FALSE(has_log_format("seq=%u raw=%.3f smoothed=%.3f"));
+}
+
 static void test_app_start_commits_only_after_all_acquisitions(void)
 {
     static const fake_freertos_event_t expected[] = {
@@ -387,6 +406,7 @@ void run_runtime_safety_tests(void)
     RUN_TEST(test_reporter_create_rejects_filter_init_failure);
     RUN_TEST(test_reporter_task_keeps_filter_when_reinit_fails);
     RUN_TEST(test_reporter_task_skips_output_when_filter_push_fails);
+    RUN_TEST(test_reporter_task_logs_and_skips_non_finite_sample);
     RUN_TEST(test_app_start_commits_only_after_all_acquisitions);
     RUN_TEST(test_app_start_queue_failure_activates_nothing);
     RUN_TEST(test_app_start_mutex_failure_deletes_queue);
