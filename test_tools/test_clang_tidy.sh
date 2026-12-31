@@ -41,12 +41,16 @@ printf '%s\n' \
 cat > "$CROSS" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' \
-  '#include "..." search starts here:' \
-  " ${FAKE_SYSTEM_INCLUDE:?}" \
-  '#include <...> search starts here:' \
-  " ${FAKE_SYSTEM_INCLUDE:?}" \
-  'End of search list.' >&2
+if [[ " $* " == *" -dM "* ]]; then
+  printf '%s\n' '#define __XTENSA__ 1'
+else
+  printf '%s\n' \
+    '#include "..." search starts here:' \
+    " ${FAKE_SYSTEM_INCLUDE:?}" \
+    '#include <...> search starts here:' \
+    " ${FAKE_SYSTEM_INCLUDE:?}" \
+    'End of search list.' >&2
+fi
 EOF
 chmod +x "$CROSS"
 
@@ -90,6 +94,9 @@ for entry in database:
     include_pairs = list(zip(arguments, arguments[1:]))
     if ("-isystem", os.environ["FAKE_SYSTEM_INCLUDE"]) not in include_pairs:
         print("fixture error: cross-compiler system include was not retained", file=sys.stderr)
+        sys.exit(97)
+    if "-D__XTENSA__=1" not in arguments:
+        print("fixture error: cross-compiler target define was not retained", file=sys.stderr)
         sys.exit(97)
 if not any("-DQUOTED=value with spaces" in entry["arguments"] for entry in database):
     print("fixture error: a quoted command argument was split", file=sys.stderr)

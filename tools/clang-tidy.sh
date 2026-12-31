@@ -3,9 +3,9 @@
 #
 # ESP-IDF's compile database targets its GCC cross compiler. The system
 # clang-tidy cannot consume every GCC/target flag, so this wrapper creates a
-# sanitized database and carries the cross compiler's system include paths
-# across to clang. clang-tidy still only parses code; it does not build target
-# binaries.
+# sanitized database and carries the cross compiler's system include paths and
+# target architecture defines across to clang. clang-tidy still only parses
+# code; it does not build target binaries.
 #
 # Usage: tools/clang-tidy.sh [--fix]
 #   Requires an existing build/ (run `idf.py build` first).
@@ -103,6 +103,35 @@ def resolve_driver(driver, directory):
     raise RuntimeError(f"cross compiler driver not executable: {driver}")
 
 
+def target_defines(driver, directory):
+    result = subprocess.run(
+        [driver, "-dM", "-E", "-x", "c", os.devnull],
+        cwd=directory,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"failed to query target defines from {driver} (exit {result.returncode})"
+        )
+
+    defines = []
+    for line in result.stdout.splitlines():
+        match = re.fullmatch(r"#define ([A-Za-z_][A-Za-z0-9_]*)(?: (.*))?", line)
+        if match and re.match(r"__(?:XTENSA|riscv)", match.group(1)):
+            define = match.group(1)
+            if match.group(2):
+                define += "=" + match.group(2)
+            defines.append("-D" + define)
+
+    if not defines:
+        raise RuntimeError(f"no supported target defines reported by {driver}")
+    return defines
+
+
 def system_includes(driver, directory):
     result = subprocess.run(
         [driver, "-E", "-Wp,-v", "-x", "c", os.devnull],
@@ -150,6 +179,7 @@ try:
         raise ValueError("compile database root must be an array")
 
     include_cache = {}
+    define_cache = {}
     sanitized = []
     database_files = set()
     for entry in database:
@@ -162,6 +192,7 @@ try:
         cache_key = driver
         if cache_key not in include_cache:
             include_cache[cache_key] = system_includes(driver, directory)
+            define_cache[cache_key] = target_defines(driver, directory)
 
         filtered = []
         for argument in arguments[1:]:
@@ -174,6 +205,7 @@ try:
         rewritten = dict(entry)
         rewritten.pop("command", None)
         rewritten["arguments"] = ["clang"]
+        rewritten["arguments"].extend(define_cache[cache_key])
         for include in include_cache[cache_key]:
             rewritten["arguments"].extend(["-isystem", include])
         rewritten["arguments"].extend(filtered)
