@@ -28,6 +28,7 @@ jobs:
   firmware-build:
     name: Firmware build (${{ matrix.target }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false        # one target failing shouldn't hide the others
       matrix:
@@ -35,7 +36,7 @@ jobs:
     container:
       image: espressif/idf:release-v5.5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Build firmware
         shell: bash
@@ -45,7 +46,7 @@ jobs:
           idf.py build
 
       - name: Upload firmware binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: firmware-${{ matrix.target }}
           path: build/sensor_pipeline.bin
@@ -62,10 +63,11 @@ jobs:
   host-tests:
     name: Host tests + valgrind + coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     container:
       image: espressif/idf:release-v5.5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install host test tooling
         shell: bash
@@ -99,7 +101,7 @@ jobs:
                 --xml coverage.xml --txt
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: coverage-xml
           path: test_host/coverage.xml
@@ -112,8 +114,9 @@ jobs:
   docs:
     name: API docs (Doxygen)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Doxygen
         shell: bash
@@ -139,7 +142,7 @@ jobs:
           test -f docs/html/index.html
 
       - name: Upload HTML docs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: api-docs-html
           path: docs/html
@@ -153,10 +156,11 @@ jobs:
   lint:
     name: Lint (clang-format, clang-tidy, cppcheck)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     container:
       image: espressif/idf:release-v5.5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install lint tooling
         shell: bash
@@ -194,6 +198,7 @@ jobs:
   package:
     name: Package firmware bundle (${{ matrix.target }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -201,7 +206,7 @@ jobs:
     container:
       image: espressif/idf:release-v5.5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0   # need tags/history for manifest git_ref
 
@@ -219,7 +224,7 @@ jobs:
           ./tools/package.sh
 
       - name: Upload bundle artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: firmware-bundle-${{ matrix.target }}
           path: dist/*.tar.gz
@@ -236,6 +241,7 @@ jobs:
     needs: package
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -245,7 +251,7 @@ jobs:
     container:
       image: espressif/idf:release-v5.5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -278,6 +284,7 @@ jobs:
     name: Deploy docs to GitHub Pages
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write      # publish to Pages
       id-token: write   # OIDC token the deploy-pages action verifies
@@ -285,7 +292,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Doxygen
         shell: bash
@@ -306,13 +313,13 @@ jobs:
           test -f docs/html/index.html
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: docs/html
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
 
   # ---------------------------------------------------------------------------
   # On-target hardware test. Runs on a SELF-HOSTED runner that has the matching
@@ -325,6 +332,9 @@ jobs:
   # SECURITY: self-hosted + public repo is only safe if this job runs
   # exclusively on trusted events. It is therefore:
   #   - gated to push events on main of THIS repo (never PRs, never forks),
+  #   - opt-in: only runs when the repo variable ON_TARGET_ENABLED == 'true'.
+  #     Set it once a labeled self-hosted runner is online; until then the job
+  #     is skipped instead of queueing for 24h and cancelling every main run,
   #   - Pi/SBC-friendly: it does NOT build; it downloads the prebuilt bundle
   #     for its target from the `package` job, flashes it, runs pytest-embedded.
   # See docs/self-hosted-runner.md for runner setup + hardening.
@@ -335,13 +345,15 @@ jobs:
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
-      github.repository == 'AbbyStrebel/sensor-pipeline'
+      github.repository == 'AbbyStrebel/sensor-pipeline' &&
+      vars.ON_TARGET_ENABLED == 'true'
     strategy:
       fail-fast: false
       matrix:
         target: [esp32, esp32c6]
     # Pick the runner whose label matches this target's chip.
     runs-on: [self-hosted, "${{ matrix.target }}"]
+    timeout-minutes: 20
     # The serial port the board enumerates as on the runner. Override per target
     # with a repository variable (Settings -> Secrets and variables -> Actions
     # -> Variables): ESP32_PORT for esp32, ESP32C6_PORT for esp32c6. Both
@@ -349,10 +361,10 @@ jobs:
     env:
       BOARD_PORT: ${{ matrix.target == 'esp32c6' && (vars.ESP32C6_PORT || '/dev/ttyUSB0') || (vars.ESP32_PORT || '/dev/ttyUSB0') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Download firmware bundle
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: firmware-bundle-${{ matrix.target }}
           path: bundle

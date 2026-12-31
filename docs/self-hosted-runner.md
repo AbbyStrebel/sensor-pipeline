@@ -94,6 +94,8 @@ On the runner box (as the dedicated non-privileged user):
 5. Start the runner (`./run.sh`, or install it as a service with
    `./svc.sh install && ./svc.sh start` under the dedicated user).
 
+Finally, enable the job: in GitHub, **Settings → Secrets and variables → Actions → Variables**, create `ON_TARGET_ENABLED` with value `true`. Until it is set, the `on-target` job is skipped, so pushes to `main` do not sit queued for 24 hours waiting for a runner that does not exist.
+
 Once it is online and labeled with its chip (`esp32` or `esp32c6`), the next
 push to `main` runs that target's on-target leg automatically.
 
