@@ -4,13 +4,23 @@
  */
 #include "processor.h"
 
+processor_status_t processor_validate_window(size_t window)
+{
+    if (window == 0U || window > PROCESSOR_MAX_WINDOW) {
+        return PROCESSOR_ERR_BAD_WINDOW;
+    }
+
+    return PROCESSOR_OK;
+}
+
 processor_status_t processor_filter_init(processor_filter_t *f, size_t window)
 {
     if (f == NULL) {
         return PROCESSOR_ERR_NULL_ARG;
     }
-    if (window == 0U || window > PROCESSOR_MAX_WINDOW) {
-        return PROCESSOR_ERR_BAD_WINDOW;
+    processor_status_t status = processor_validate_window(window);
+    if (status != PROCESSOR_OK) {
+        return status;
     }
 
     for (size_t i = 0; i < PROCESSOR_MAX_WINDOW; ++i) {

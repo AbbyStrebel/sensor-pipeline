@@ -25,26 +25,57 @@ static const char *TAG = "reporter";
 static QueueHandle_t      s_in_queue;
 static reporter_config_t *s_config;
 
-/**
- * @brief Read the current window size under the config mutex.
- *
- * Shows the mutex pattern: take the lock, touch shared state, give it back,
- * holding it for as short a time as possible.
- */
-static size_t read_window(void)
+static int read_window(reporter_config_t *config, size_t *window)
 {
-    /* portMAX_DELAY means the take blocks until acquired, so it does not fail
-     * in practice. We still check the return and fall back to the current
-     * config value's safe default (1 == passthrough) to keep the function
-     * total even if the RTOS config ever changes to allow timed takes. */
-    size_t w = 1;
-    if (xSemaphoreTake(s_config->lock, portMAX_DELAY) == pdTRUE) {
-        w = s_config->window;
-        xSemaphoreGive(s_config->lock);
-    } else {
-        ESP_LOGW(TAG, "config lock take failed; using passthrough window");
+    if (config == NULL || config->lock == NULL || window == NULL) {
+        return 1;
     }
-    return w;
+
+    if (xSemaphoreTake(config->lock, portMAX_DELAY) != pdTRUE) {
+        return 1;
+    }
+
+    size_t             candidate = config->window;
+    processor_status_t status    = processor_validate_window(candidate);
+    BaseType_t         gave      = xSemaphoreGive(config->lock);
+    if (status != PROCESSOR_OK || gave != pdTRUE) {
+        return 1;
+    }
+
+    *window = candidate;
+    return 0;
+}
+
+int reporter_config_init(reporter_config_t *config, SemaphoreHandle_t lock, size_t window)
+{
+    if (config == NULL || lock == NULL || processor_validate_window(window) != PROCESSOR_OK) {
+        return 1;
+    }
+
+    config->lock   = lock;
+    config->window = window;
+    return 0;
+}
+
+int reporter_config_update_window(reporter_config_t *config, size_t window)
+{
+    if (config == NULL || config->lock == NULL ||
+        processor_validate_window(window) != PROCESSOR_OK) {
+        return 1;
+    }
+
+    if (xSemaphoreTake(config->lock, portMAX_DELAY) != pdTRUE) {
+        return 1;
+    }
+
+    size_t old_window = config->window;
+    config->window    = window;
+    if (xSemaphoreGive(config->lock) != pdTRUE) {
+        config->window = old_window;
+        return 1;
+    }
+
+    return 0;
 }
 
 static void reporter_task(void *arg)
@@ -52,8 +83,19 @@ static void reporter_task(void *arg)
     (void)arg;
 
     processor_filter_t filter;
-    size_t             current_window = read_window();
-    processor_filter_init(&filter, current_window);
+    size_t             current_window;
+    if (read_window(s_config, &current_window) != 0) {
+        ESP_LOGE(TAG, "failed to read initial window");
+        vTaskDelete(NULL);
+        return;
+    }
+
+    processor_status_t status = processor_filter_init(&filter, current_window);
+    if (status != PROCESSOR_OK) {
+        ESP_LOGE(TAG, "failed to initialize filter: %d", (int)status);
+        vTaskDelete(NULL);
+        return;
+    }
 
     for (;;) {
         sample_t s;
@@ -65,17 +107,26 @@ static void reporter_task(void *arg)
             continue;
         }
 
-        /* If the shared window changed, re-init the filter. */
-        size_t w = read_window();
-        if (w != current_window) {
-            current_window = w;
-            processor_filter_init(&filter, current_window);
-            ESP_LOGI(TAG, "window changed to %u", (unsigned)current_window);
+        size_t w;
+        if (read_window(s_config, &w) != 0) {
+            ESP_LOGW(TAG, "failed to read config; keeping window %u", (unsigned)current_window);
+        } else if (w != current_window) {
+            status = processor_filter_init(&filter, w);
+            if (status == PROCESSOR_OK) {
+                current_window = w;
+                ESP_LOGI(TAG, "window changed to %u", (unsigned)current_window);
+            } else {
+                ESP_LOGE(TAG, "rejected window %u: %d", (unsigned)w, (int)status);
+            }
         }
 
         /* Delegate the actual math to the host-tested pure logic (ADR-0001). */
-        float smoothed = 0.0F;
-        processor_filter_push(&filter, s.value, &smoothed);
+        float smoothed;
+        status = processor_filter_push(&filter, s.value, &smoothed);
+        if (status != PROCESSOR_OK) {
+            ESP_LOGE(TAG, "filter push failed: %d", (int)status);
+            continue;
+        }
 
         ESP_LOGI(TAG, "seq=%u raw=%.3f smoothed=%.3f", (unsigned)s.seq, (double)s.value,
                  (double)smoothed);
@@ -88,6 +139,13 @@ int reporter_start(QueueHandle_t in_queue, reporter_config_t *config)
         ESP_LOGE(TAG, "null arg");
         return 1;
     }
+
+    size_t initial_window;
+    if (read_window(config, &initial_window) != 0) {
+        ESP_LOGE(TAG, "invalid initial config");
+        return 1;
+    }
+
     s_in_queue = in_queue;
     s_config   = config;
 
@@ -98,6 +156,6 @@ int reporter_start(QueueHandle_t in_queue, reporter_config_t *config)
         return 1;
     }
 
-    ESP_LOGI(TAG, "reporter started");
+    ESP_LOGI(TAG, "reporter started (window=%u)", (unsigned)initial_window);
     return 0;
 }

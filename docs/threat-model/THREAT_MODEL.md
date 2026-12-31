@@ -127,7 +127,7 @@ Statuses: **Mitigated** (control exists, verified), **Open** (proposed), **Accep
 | T-20, T-21 | Accept for now | Phase 5 handles both. Revisit before any real data or a deployed device. | Accepted | Re-rate when a real sensor or credentials are added. |
 | T-22 | Accept | Visible drop is by design. Consider rate-limiting the log if it becomes noisy. | Accepted | Optional on-target test. |
 | T-23 | Mitigate | Reject or skip non-finite samples in `processor_filter_push` (return a new error code), or recompute the sum from the buffer. | Open | **Proposed host tests:** push `NaN`, then 8 finite samples, and assert the output is finite again; same for `+Inf`. Run under the existing ASan/UBSan and valgrind jobs. |
-| T-24 | Mitigate | Check the return of `processor_filter_init` in `reporter`, and keep the previous valid window if it fails. Make `init` set safe fields before returning an error. | Open | **Proposed host test:** call `init` with a bad window on a filter holding valid state, then `push`, and assert no fault and unchanged behavior. |
+| T-24 | Mitigate | Reporter configuration now uses the processor's authoritative window validation, rejected init/update operations preserve the last valid state, and the reporter checks filter init/push statuses before using results. | Mitigated | Native Unity tests cover processor range boundaries and bad re-init preservation, reporter config validation/locking, startup validation before task creation, and task-create failure. |
 
 ## 4. Did we do a good job?
 

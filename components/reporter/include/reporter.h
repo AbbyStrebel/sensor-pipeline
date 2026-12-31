@@ -10,6 +10,8 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -27,12 +29,39 @@ typedef struct {
 } reporter_config_t;
 
 /**
+ * @brief Initialise reporter configuration before sharing it with a task.
+ *
+ * The caller retains ownership of @p lock and must keep it valid while the
+ * configuration is in use. Rejected input leaves @p config unchanged.
+ *
+ * @param config  configuration to initialise (must not be NULL).
+ * @param lock    existing mutex that will guard runtime access (must not be NULL).
+ * @param window  moving-average window in the processor's supported range.
+ * @return 0 on success, non-zero for a null argument or invalid window.
+ */
+int reporter_config_init(reporter_config_t *config, SemaphoreHandle_t lock, size_t window);
+
+/**
+ * @brief Change the reporter window under the configuration mutex.
+ *
+ * Rejected input or failure to acquire the mutex leaves the current window
+ * unchanged.
+ *
+ * @param config  initialised shared configuration (must not be NULL).
+ * @param window  moving-average window in the processor's supported range.
+ * @return 0 on success, non-zero for invalid input or a mutex failure.
+ */
+int reporter_config_update_window(reporter_config_t *config, size_t window);
+
+/**
  * @brief Create and start the reporter task.
  *
+ * The initial configuration is read and validated before task creation.
+ *
  * @param in_queue  queue to receive samples from (must not be NULL).
- * @param config    shared config; its `lock` must already be created. Must not
- *                  be NULL.
- * @return 0 on success, non-zero if the task could not be created.
+ * @param config    initialised shared configuration (must not be NULL).
+ * @return 0 on success, non-zero for invalid configuration, a mutex failure,
+ *         or task-creation failure.
  */
 int reporter_start(QueueHandle_t in_queue, reporter_config_t *config);
 
