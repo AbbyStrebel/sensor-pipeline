@@ -137,6 +137,12 @@ plus traceability data:
 └── flash.sh                                           # ./flash.sh [PORT] to flash it all
 ```
 
+The build generates `build_provenance.json` in the same build tree as the
+firmware. Packaging validates that metadata against the firmware project and
+target, then records its ESP-IDF version as `idf_version` in `manifest.json`.
+Packaging fails if this same-build version evidence is missing, malformed, or
+inconsistent.
+
 Build it locally anytime:
 
 ```sh
@@ -158,10 +164,11 @@ Replace the angle-bracketed values with the bundle's actual app, target, and
 Git ref when running the integrity checker.
 
 **To publish a GitHub Release**, push a version tag. The tag workflow waits for
-successful host tests, lint, and both target packaging jobs. Its single
-`release` job (the only job with `contents: write`, and only on `v*` tags)
-downloads and publishes the exact package artifacts from those jobs without
-rebuilding them:
+dependency policy, locked Python installation smoke tests on x86_64 and
+aarch64, host tests, lint, and both target packaging jobs to succeed. Its
+single `release` job (the only job with `contents: write`, and only on `v*`
+tags) downloads and publishes the exact package artifacts from those jobs
+without rebuilding them:
 
 ```sh
 git tag -a v0.1.0 -m "v0.1.0"

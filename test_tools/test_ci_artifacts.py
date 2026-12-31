@@ -126,11 +126,68 @@ require(
 )
 
 release = job("release")
-require(
-    re.search(r"(?m)^\s+needs:\s*\[[^]]*\bpackage\b[^]]*\]\s*$", release)
-    is not None,
-    "release does not wait for packages",
+expected_release_needs = {
+    "dependency-policy",
+    "dependency-lock-smoke",
+    "host-tests",
+    "lint",
+    "package",
+}
+release_needs_match = re.search(
+    r"(?m)^\s+needs:\s*\[([^]\n]+)\]\s*$", release
 )
+require(release_needs_match is not None, "release needs is not an inline job list")
+release_needs = [
+    dependency.strip() for dependency in release_needs_match.group(1).split(",")
+]
+require(
+    all(re.fullmatch(r"[A-Za-z0-9_-]+", dependency) for dependency in release_needs),
+    "release needs contains an invalid job id",
+)
+require(
+    len(release_needs) == len(set(release_needs)),
+    "release needs contains a duplicate job id",
+)
+require(
+    set(release_needs) == expected_release_needs,
+    "release needs does not exactly match the release-critical job set",
+)
+
+lock_smoke = job("dependency-lock-smoke")
+require(
+    len(re.findall(r"(?m)^\s+fail-fast:\s*false\s*$", lock_smoke)) == 1,
+    "dependency lock smoke changed fail-fast behavior",
+)
+lock_matrix_match = re.search(
+    r"(?m)^      matrix:\n((?:^        [^\n]*\n)+)", lock_smoke
+)
+require(lock_matrix_match is not None, "dependency lock smoke matrix is missing")
+lock_matrix = lock_matrix_match.group(1)
+require(
+    re.fullmatch(
+        r"        include:\n"
+        r"(?:          - runner: [A-Za-z0-9._-]+\n"
+        r"            arch: [A-Za-z0-9._-]+\n)+",
+        lock_matrix,
+    )
+    is not None,
+    "dependency lock smoke matrix must contain only runner/architecture include legs",
+)
+lock_legs = re.findall(
+    r"(?m)^          - runner: ([A-Za-z0-9._-]+)\n"
+    r"            arch: ([A-Za-z0-9._-]+)$",
+    lock_matrix,
+)
+require(
+    len(lock_legs) == len(set(lock_legs)),
+    "dependency lock smoke matrix contains a duplicate leg",
+)
+require(
+    set(lock_legs)
+    == {("ubuntu-latest", "x86_64"), ("ubuntu-24.04-arm", "aarch64")},
+    "dependency lock smoke matrix does not exactly match supported architectures",
+)
+
 require(
     "pattern: firmware-bundle-*" in release
     and "merge-multiple: true" in release,
