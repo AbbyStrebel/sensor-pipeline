@@ -1,0 +1,7 @@
+# Resolved by pip 24.0 on GitHub-hosted CPython 3.11.18 Linux runners.
+# Hashes cover the selected x86_64 and aarch64 artifacts; identical
+# architecture-independent artifacts appear once.
+# Regenerate using the process in docs/self-hosted-runner.md.
+
+setuptools==84.2.1 \
+    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2

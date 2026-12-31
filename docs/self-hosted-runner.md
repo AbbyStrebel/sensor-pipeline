@@ -5,13 +5,11 @@ against it (see [`test_target/`](../test_target/)). This requires a
 **self-hosted GitHub Actions runner** on a machine with an ESP32 attached,
 because GitHub's cloud runners have no USB-connected hardware.
 
-> **Status:** the workflow job exists and is guarded, but there is no runner
-> registered yet. The `on-target` job is a matrix over the supported targets
-> (`esp32`, `esp32c6`); each leg runs on a runner whose label matches its
-> chip. A leg only runs once a runner carrying that label is online, so until
-> you register one, the legs simply stay queued/do not run. Nothing else in CI
-> is affected. You can bring up one board at a time — register an `esp32c6`
-> runner and the C6 leg runs; the `esp32` leg waits for an `esp32` runner.
+> **Status:** on-target execution is disabled pending acquisition of dedicated,
+> network-isolated runner hardware. No self-hosted runner is registered, and
+> `ON_TARGET_ENABLED` must remain unset until that isolated hardware is ready.
+> The guarded workflow job remains defined for both supported targets (`esp32`,
+> `esp32c6`), but it is skipped while the opt-in variable is unset.
 
 ## ⚠️ Security: read this first
 
@@ -48,8 +46,12 @@ is what keeps that contained.
 
 The `on-target` job is deliberately **build-free** — it downloads the firmware
 bundle already built in the cloud `package` job, flashes it, and runs the tests.
-So the runner does **not** need to compile ESP-IDF; it only needs Python +
-esptool + pytest-embedded + a USB port. That keeps the requirements modest.
+So the runner does **not** need to compile ESP-IDF. It needs 64-bit Linux,
+CPython 3.11 with `venv`, and a USB port. The locked dependencies include
+artifacts for x86_64 and aarch64 runners. The job creates a unique virtual
+environment under the Actions temporary directory, uses it for the test, and
+removes it even after failures. It never installs packages into the persistent
+runner user's Python environment.
 
 | Box | Verdict |
 |-----|---------|
@@ -76,11 +78,13 @@ On the runner box (as the dedicated non-privileged user):
    sudo usermod -aG uucp "$USER"   # or 'dialout' on Debian/Ubuntu/Raspberry Pi OS
    # log out/in for the group to take effect
    ```
-3. Install the test prerequisites (the job also pip-installs these, but esptool
-   and Python must exist):
+3. Install CPython 3.11 and its `venv` module. Do not preinstall the test
+   packages for the runner user; the workflow installs the hashed locks into a
+   disposable per-job virtual environment. Confirm the command named `python3`
+   is CPython 3.11:
    ```sh
-   python3 -m pip install --user esptool pytest-embedded \
-     pytest-embedded-serial-esp pytest-embedded-idf
+   python3 -c 'import sys; assert sys.version_info[:2] == (3, 11), sys.version'
+   python3 -m venv --help >/dev/null
    ```
 4. Find the board's serial port and set it as a repo variable. The port
    variable is **per target**: `ESP32_PORT` for the esp32 runner, `ESP32C6_PORT`
@@ -94,10 +98,46 @@ On the runner box (as the dedicated non-privileged user):
 5. Start the runner (`./run.sh`, or install it as a service with
    `./svc.sh install && ./svc.sh start` under the dedicated user).
 
-Finally, enable the job: in GitHub, **Settings → Secrets and variables → Actions → Variables**, create `ON_TARGET_ENABLED` with value `true`. Until it is set, the `on-target` job is skipped, so pushes to `main` do not sit queued for 24 hours waiting for a runner that does not exist.
+After the dedicated hardware is isolated and the setup above is complete,
+enable the job: in GitHub, **Settings → Secrets and variables → Actions →
+Variables**, create `ON_TARGET_ENABLED` with value `true`. Until then, keep the
+variable unset so the `on-target` job is skipped.
 
 Once it is online and labeled with its chip (`esp32` or `esp32c6`), the next
 push to `main` runs that target's on-target leg automatically.
+
+## Maintaining the Python dependency locks
+
+The workflow installs [`requirements/on-target.txt`](../requirements/on-target.txt)
+with `--require-hashes`. Because esptool is distributed as source, its exact
+setuptools build backend is installed first from
+[`requirements/on-target-build.txt`](../requirements/on-target-build.txt), and
+the runtime lock is then installed with `--no-build-isolation`. Every runtime
+and build package is therefore version-pinned and hash-checked.
+
+The current locks keep the known pytest-embedded suite at 2.9.3. They were
+resolved with pip 24.0 on GitHub-hosted CPython 3.11.18 Linux x86_64 and
+aarch64 runners. The hashes came directly from each selected PyPI artifact in
+pip's JSON resolution reports. Both architectures completed fresh-venv install
+and import smoke tests in Actions run `53042528383`. This records dependency
+installation evidence only; it is not hardware validation.
+
+To update a lock:
+
+1. Change the three top-level pytest-embedded versions together and review the
+   upstream compatibility constraints. Do not update unrelated packages.
+2. On read-only GitHub-hosted x86_64 and aarch64 jobs using CPython 3.11, run
+   pip with `--dry-run --ignore-installed --report` from the exact top-level
+   requirements. Resolve `setuptools>=77` separately for esptool's build lock.
+3. Build each lock from the report's exact package versions and selected
+   artifact SHA-256 values. Merge the architecture-specific hashes without
+   changing the selected versions.
+4. In a fresh virtual environment on each architecture, install the build lock
+   with `--require-hashes`, then install the runtime lock with
+   `--require-hashes --no-build-isolation`, and import the three top-level
+   pytest-embedded modules.
+5. Run `python3 test_tools/test_ci_dependencies.py`. Review the lock diff and
+   remove any temporary generation workflow before committing.
 
 ## Known local-testing note
 
