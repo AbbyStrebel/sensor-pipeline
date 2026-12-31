@@ -6,8 +6,13 @@
 #include "reporter.h"
 
 #include "fake_freertos.h"
+#include "fake_processor.h"
 #include "processor.h"
+#include "sample.h"
+#include "sampler.h"
 #include "unity.h"
+
+#include <string.h>
 
 static void assert_events(const fake_freertos_event_t *expected, size_t count)
 {
@@ -15,6 +20,17 @@ static void assert_events(const fake_freertos_event_t *expected, size_t count)
     for (size_t i = 0; i < count; ++i) {
         TEST_ASSERT_EQUAL_INT(expected[i], fake_freertos_event_at(i));
     }
+}
+
+static int has_log_format(const char *format)
+{
+    for (size_t i = 0; i < fake_freertos_log_count(); ++i) {
+        const char *actual = fake_freertos_log_format_at(i);
+        if (actual != NULL && strcmp(actual, format) == 0) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static void test_config_init_accepts_valid_values(void)
@@ -147,6 +163,106 @@ static void test_reporter_create_reports_task_create_failure(void)
     TEST_ASSERT_EQUAL_UINT(1U, fake_freertos_task_create_calls());
 }
 
+static void test_reporter_task_waits_for_activation_before_accessing_dependencies(void)
+{
+    reporter_config_t config;
+    TaskHandle_t      task   = NULL;
+    sample_t          sample = {.seq = 7U, .value = 3.0F};
+    fake_freertos_reset();
+    fake_processor_reset();
+    TEST_ASSERT_EQUAL_INT(0, reporter_config_init(&config, fake_freertos_mutex(), 4U));
+    TEST_ASSERT_EQUAL_INT(0, reporter_create(fake_freertos_queue(), &config, &task));
+
+    TEST_ASSERT_EQUAL_INT(FAKE_TASK_RUN_BLOCKED, fake_freertos_run_task(task));
+    TEST_ASSERT_EQUAL_UINT(0U, fake_processor_init_calls());
+    TEST_ASSERT_EQUAL_UINT(0U, fake_freertos_queue_receive_calls());
+    TEST_ASSERT_EQUAL_UINT(1U, fake_freertos_take_calls());
+
+    reporter_activate(task);
+    fake_freertos_set_receive_sample(&sample);
+    TEST_ASSERT_EQUAL_INT(FAKE_TASK_RUN_STOPPED, fake_freertos_run_task(task));
+    TEST_ASSERT_EQUAL_UINT(1U, fake_processor_init_calls());
+    TEST_ASSERT_EQUAL_UINT(1U, fake_processor_push_calls());
+    TEST_ASSERT_EQUAL_UINT(2U, fake_freertos_queue_receive_calls());
+    TEST_ASSERT_EQUAL_UINT(2U, fake_freertos_take_calls());
+    TEST_ASSERT_TRUE(has_log_format("reporter started"));
+    TEST_ASSERT_TRUE(has_log_format("seq=%u raw=%.3f smoothed=%.3f"));
+}
+
+static void test_sampler_task_waits_for_activation_before_queue_access(void)
+{
+    TaskHandle_t task = NULL;
+    fake_freertos_reset();
+    TEST_ASSERT_EQUAL_INT(0, sampler_create(fake_freertos_queue(), &task));
+
+    TEST_ASSERT_EQUAL_INT(FAKE_TASK_RUN_BLOCKED, fake_freertos_run_task(task));
+    TEST_ASSERT_EQUAL_UINT(0U, fake_freertos_queue_send_calls());
+
+    sampler_activate(task);
+    TEST_ASSERT_EQUAL_INT(FAKE_TASK_RUN_STOPPED, fake_freertos_run_task(task));
+    TEST_ASSERT_EQUAL_UINT(1U, fake_freertos_queue_send_calls());
+    TEST_ASSERT_EQUAL_UINT(0U, fake_freertos_last_sent_sample()->seq);
+}
+
+static void test_reporter_task_stops_when_initial_filter_init_fails(void)
+{
+    reporter_config_t config;
+    TaskHandle_t      task = NULL;
+    fake_freertos_reset();
+    fake_processor_reset();
+    TEST_ASSERT_EQUAL_INT(0, reporter_config_init(&config, fake_freertos_mutex(), 4U));
+    TEST_ASSERT_EQUAL_INT(0, reporter_create(fake_freertos_queue(), &config, &task));
+    fake_processor_fail_init_on_call(1U);
+    reporter_activate(task);
+
+    TEST_ASSERT_EQUAL_INT(FAKE_TASK_RUN_DELETED, fake_freertos_run_task(task));
+    TEST_ASSERT_EQUAL_UINT(1U, fake_processor_init_calls());
+    TEST_ASSERT_EQUAL_UINT(0U, fake_processor_push_calls());
+    TEST_ASSERT_EQUAL_UINT(0U, fake_freertos_queue_receive_calls());
+    TEST_ASSERT_TRUE(has_log_format("failed to initialize filter: %d"));
+}
+
+static void test_reporter_task_keeps_filter_when_reinit_fails(void)
+{
+    reporter_config_t config;
+    TaskHandle_t      task   = NULL;
+    sample_t          sample = {.seq = 8U, .value = 5.0F};
+    fake_freertos_reset();
+    fake_processor_reset();
+    TEST_ASSERT_EQUAL_INT(0, reporter_config_init(&config, fake_freertos_mutex(), 4U));
+    TEST_ASSERT_EQUAL_INT(0, reporter_create(fake_freertos_queue(), &config, &task));
+    TEST_ASSERT_EQUAL_INT(0, reporter_config_update_window(&config, 8U));
+    fake_processor_fail_init_on_call(2U);
+    fake_freertos_set_receive_sample(&sample);
+    reporter_activate(task);
+
+    TEST_ASSERT_EQUAL_INT(FAKE_TASK_RUN_STOPPED, fake_freertos_run_task(task));
+    TEST_ASSERT_EQUAL_UINT(2U, fake_processor_init_calls());
+    TEST_ASSERT_EQUAL_UINT(1U, fake_processor_push_calls());
+    TEST_ASSERT_EQUAL_UINT(4U, fake_processor_window_at_last_push());
+    TEST_ASSERT_TRUE(has_log_format("rejected window %u: %d"));
+    TEST_ASSERT_TRUE(has_log_format("seq=%u raw=%.3f smoothed=%.3f"));
+}
+
+static void test_reporter_task_skips_output_when_filter_push_fails(void)
+{
+    reporter_config_t config;
+    TaskHandle_t      task   = NULL;
+    sample_t          sample = {.seq = 9U, .value = 6.0F};
+    fake_freertos_reset();
+    fake_processor_reset();
+    TEST_ASSERT_EQUAL_INT(0, reporter_config_init(&config, fake_freertos_mutex(), 4U));
+    TEST_ASSERT_EQUAL_INT(0, reporter_create(fake_freertos_queue(), &config, &task));
+    fake_processor_fail_push_on_call(1U);
+    fake_freertos_set_receive_sample(&sample);
+    reporter_activate(task);
+
+    TEST_ASSERT_EQUAL_INT(FAKE_TASK_RUN_STOPPED, fake_freertos_run_task(task));
+    TEST_ASSERT_EQUAL_UINT(1U, fake_processor_push_calls());
+    TEST_ASSERT_TRUE(has_log_format("filter push failed: %d"));
+    TEST_ASSERT_FALSE(has_log_format("seq=%u raw=%.3f smoothed=%.3f"));
+}
+
 static void test_app_start_commits_only_after_all_acquisitions(void)
 {
     static const fake_freertos_event_t expected[] = {
@@ -239,6 +355,11 @@ void run_runtime_safety_tests(void)
     RUN_TEST(test_reporter_create_validates_config_before_task_creation);
     RUN_TEST(test_reporter_create_returns_dormant_task_for_valid_config);
     RUN_TEST(test_reporter_create_reports_task_create_failure);
+    RUN_TEST(test_reporter_task_waits_for_activation_before_accessing_dependencies);
+    RUN_TEST(test_sampler_task_waits_for_activation_before_queue_access);
+    RUN_TEST(test_reporter_task_stops_when_initial_filter_init_fails);
+    RUN_TEST(test_reporter_task_keeps_filter_when_reinit_fails);
+    RUN_TEST(test_reporter_task_skips_output_when_filter_push_fails);
     RUN_TEST(test_app_start_commits_only_after_all_acquisitions);
     RUN_TEST(test_app_start_queue_failure_activates_nothing);
     RUN_TEST(test_app_start_mutex_failure_deletes_queue);

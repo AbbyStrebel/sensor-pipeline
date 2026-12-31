@@ -28,12 +28,12 @@ CFLAGS  := -std=c11 -Wall -Wextra -Werror -O0 -g \
            -I$(FAKES_DIR) -I$(UNITY_DIR) -I$(PROC_DIR)/include \
            -I$(REPORTER_DIR)/include -I$(SAMPLER_DIR)/include \
            -I$(APP_CORE_DIR)/include -I$(CONTRACTS_DIR)/include
-LDFLAGS := -lm
+LDFLAGS := -lm -Wl,--wrap=processor_filter_init -Wl,--wrap=processor_filter_push
 
 SRCS := test_processor.c test_runtime_safety.c $(UNITY_DIR)/unity.c \
         $(PROC_DIR)/processor.c $(REPORTER_DIR)/reporter.c \
         $(SAMPLER_DIR)/sampler.c $(APP_CORE_DIR)/app_core.c \
-        $(FAKES_DIR)/fake_freertos.c
+        $(FAKES_DIR)/fake_freertos.c $(FAKES_DIR)/fake_processor.c
 BIN  := test_host
 
 .PHONY: test coverage valgrind asan clean

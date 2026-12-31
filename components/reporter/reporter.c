@@ -167,6 +167,6 @@ int reporter_create(QueueHandle_t in_queue, reporter_config_t *config, TaskHandl
 
 void reporter_activate(TaskHandle_t task)
 {
-    ESP_LOGI(TAG, "reporter started (window=%u)", (unsigned)s_context.initial_window);
+    ESP_LOGI(TAG, "reporter started");
     (void)xTaskNotifyGive(task);
 }
