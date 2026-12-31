@@ -157,3 +157,7 @@ Some phases need physical hardware that isn't on hand yet:
   for whichever board it runs on.
 - eFuse burning is **irreversible** — only done on the sacrificial board, in
   development mode (keeps JTAG + re-flash so you can iterate).
+
+## License
+
+This project is licensed under [Apache-2.0](LICENSE).
