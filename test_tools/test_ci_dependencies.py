@@ -95,7 +95,10 @@ def main() -> None:
     forbidden = ("pip install --user", "python3 -m pip install")
     if any(value in on_target for value in forbidden):
         fail("on-target dependencies may not install into the runner user environment")
-    install_commands = re.findall(r"(?m)^\s*\"\$ON_TARGET_VENV/bin/python\" -m pip install", on_target)
+    install_commands = re.findall(
+        r'(?m)^\s*"\$(?:on_target_venv|ON_TARGET_VENV)/bin/python" -m pip install',
+        on_target,
+    )
     if len(install_commands) != 2:
         fail("on-target job must install both locks through its virtual environment")
     if on_target.count("--require-hashes") != 2:
@@ -104,8 +107,10 @@ def main() -> None:
         fail("on-target dependency installs must not persist a user pip cache")
     if "--no-build-isolation -r requirements/on-target.txt" not in on_target:
         fail("runtime install must use the separately locked build backend")
-    if "ON_TARGET_VENV: ${{ runner.temp }}/" not in on_target:
+    if 'on_target_venv="$RUNNER_TEMP/' not in on_target:
         fail("on-target virtual environment must live under runner.temp")
+    if '>> "$GITHUB_ENV"' not in on_target:
+        fail("on-target virtual environment path must reach later steps")
     if '"$ON_TARGET_VENV/bin/python" -m pytest' not in on_target:
         fail("on-target tests must run from the disposable virtual environment")
     if 'rm -rf -- "$ON_TARGET_VENV"' not in on_target or "if: always()" not in on_target:

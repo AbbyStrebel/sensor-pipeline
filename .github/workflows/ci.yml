@@ -397,7 +397,6 @@ jobs:
     # default to /dev/ttyUSB0.
     env:
       BOARD_PORT: ${{ matrix.target == 'esp32c6' && (vars.ESP32C6_PORT || '/dev/ttyUSB0') || (vars.ESP32_PORT || '/dev/ttyUSB0') }}
-      ON_TARGET_VENV: ${{ runner.temp }}/sensor-pipeline-on-target-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -416,11 +415,13 @@ jobs:
       - name: Set up locked Python deps for pytest-embedded
         shell: bash
         run: |
+          on_target_venv="$RUNNER_TEMP/sensor-pipeline-on-target-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ matrix.target }}"
+          printf 'ON_TARGET_VENV=%s\n' "$on_target_venv" >> "$GITHUB_ENV"
           python3 -c 'import sys; assert sys.version_info[:2] == (3, 11), sys.version'
-          python3 -m venv "$ON_TARGET_VENV"
-          "$ON_TARGET_VENV/bin/python" -m pip install --quiet \
+          python3 -m venv "$on_target_venv"
+          "$on_target_venv/bin/python" -m pip install --quiet \
             --no-cache-dir --require-hashes -r requirements/on-target-build.txt
-          "$ON_TARGET_VENV/bin/python" -m pip install --quiet \
+          "$on_target_venv/bin/python" -m pip install --quiet \
             --no-cache-dir --require-hashes --no-build-isolation -r requirements/on-target.txt
 
       - name: Flash prebuilt bundle
