@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-PROJECT="$TMP/fake project"
+PROJECT="$TMP/fake project's space"
 BIN="$TMP/bin"
 mkdir -p \
   "$PROJECT/tools" \
@@ -54,19 +54,36 @@ printf 'ESP-IDF fixture-v5.5\n'
 EOF
 chmod +x "$BIN/idf.py"
 
-PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" \
-  --build-dir "$PROJECT/build" --expect-target esp32c6
-
 shopt -s nullglob
-archives=("$PROJECT"/dist/sensor_pipeline-esp32c6-*.tar.gz)
-if [ "${#archives[@]}" -ne 1 ]; then
-  echo "FAIL: packaging did not create exactly one target-qualified archive" >&2
-  exit 1
-fi
-python3 "$ROOT/test_tools/test_package_integrity.py" "${archives[0]}"
+validate_archive() {
+  local output_dir="$1"
+  local archives=("$output_dir"/sensor_pipeline-esp32c6-*.tar.gz)
+  if [ "${#archives[@]}" -ne 1 ]; then
+    echo "FAIL: packaging did not create exactly one target-qualified archive in $output_dir" >&2
+    exit 1
+  fi
+  python3 "$ROOT/test_tools/test_package_integrity.py" "${archives[0]}"
+}
 
+# Prebuilt mode accepts argument-safe build and output paths and binds the target.
+PREBUILT_OUT="$TMP/prebuilt output's archive"
+PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" \
+  --build-dir "$PROJECT/build" --expect-target esp32c6 "$PREBUILT_OUT"
+validate_archive "$PREBUILT_OUT"
+
+# Keep the original no-argument and positional-output local interfaces working.
+PATH="$BIN:$PATH" "$PROJECT/tools/package.sh"
+validate_archive "$PROJECT/dist"
+POSITIONAL_OUT="$TMP/legacy positional output"
+PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" "$POSITIONAL_OUT"
+validate_archive "$POSITIONAL_OUT"
+
+# A target mismatch must not replace existing output or produce an archive.
+MISMATCH_OUT="$TMP/mismatched target output"
+mkdir -p "$MISMATCH_OUT"
+printf 'must remain untouched\n' > "$MISMATCH_OUT/sentinel"
 if PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" \
-    --build-dir "$PROJECT/build" --expect-target esp32 \
+    --build-dir "$PROJECT/build" --expect-target esp32 "$MISMATCH_OUT" \
     > "$TMP/mismatched-target.log" 2>&1; then
   echo "FAIL: packaging accepted a build for another target" >&2
   exit 1
@@ -76,8 +93,35 @@ if ! grep -Fq "does not match expected target" "$TMP/mismatched-target.log"; the
   cat "$TMP/mismatched-target.log" >&2
   exit 1
 fi
+if ! grep -Fxq "must remain untouched" "$MISMATCH_OUT/sentinel" ||
+    compgen -G "$MISMATCH_OUT/*.tar.gz" > /dev/null; then
+  echo "FAIL: target mismatch modified or produced output" >&2
+  exit 1
+fi
 
-python3 - "$PROJECT/build/flasher_args.json" <<'PY'
+# Every required firmware/debug file must exist before output is created.
+INCOMPLETE_BUILD="$TMP/incomplete build"
+INCOMPLETE_OUT="$TMP/incomplete output"
+cp -a "$PROJECT/build" "$INCOMPLETE_BUILD"
+rm "$INCOMPLETE_BUILD/sensor_pipeline.map"
+if PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" \
+    --build-dir "$INCOMPLETE_BUILD" --expect-target esp32c6 "$INCOMPLETE_OUT" \
+    > "$TMP/incomplete.log" 2>&1; then
+  echo "FAIL: packaging accepted an incomplete build tree" >&2
+  exit 1
+fi
+if ! grep -Fq "required build file not found" "$TMP/incomplete.log" ||
+    [ -e "$INCOMPLETE_OUT" ]; then
+  echo "FAIL: incomplete build did not fail before creating output" >&2
+  cat "$TMP/incomplete.log" >&2
+  exit 1
+fi
+
+# Unsafe target and app metadata must fail before touching output paths.
+UNSAFE_TARGET_BUILD="$TMP/unsafe target build"
+UNSAFE_TARGET_OUT="$TMP/unsafe target output"
+cp -a "$PROJECT/build" "$UNSAFE_TARGET_BUILD"
+python3 - "$UNSAFE_TARGET_BUILD/flasher_args.json" <<'PY'
 import json
 import sys
 
@@ -88,20 +132,43 @@ data["extra_esptool_args"]["chip"] = "x/../../../outside"
 with open(path, "w", encoding="utf-8") as handle:
     json.dump(data, handle)
 PY
-victim="$TMP/outside-unknown"
-mkdir -p "$victim"
-printf 'must remain untouched\n' > "$victim/sentinel"
-if PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" > "$TMP/unsafe-target.log" 2>&1; then
+if PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" \
+    --build-dir "$UNSAFE_TARGET_BUILD" "$UNSAFE_TARGET_OUT" \
+    > "$TMP/unsafe-target.log" 2>&1; then
   echo "FAIL: packaging accepted unsafe target metadata" >&2
   exit 1
 fi
-if ! grep -Fq "unsafe target" "$TMP/unsafe-target.log"; then
-  echo "FAIL: unsafe target failure did not explain the rejection" >&2
+if ! grep -Fq "unsafe target" "$TMP/unsafe-target.log" ||
+    [ -e "$UNSAFE_TARGET_OUT" ]; then
+  echo "FAIL: unsafe target did not fail before creating output" >&2
   cat "$TMP/unsafe-target.log" >&2
   exit 1
 fi
-if [ ! -f "$victim/sentinel" ] || ! grep -Fxq "must remain untouched" "$victim/sentinel"; then
-  echo "FAIL: unsafe target modified files outside the output directory" >&2
+
+UNSAFE_APP_BUILD="$TMP/unsafe app build"
+UNSAFE_APP_OUT="$TMP/unsafe app output"
+cp -a "$PROJECT/build" "$UNSAFE_APP_BUILD"
+python3 - "$UNSAFE_APP_BUILD/flasher_args.json" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as handle:
+    data = json.load(handle)
+data["app"]["file"] = "../../outside.bin"
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(data, handle)
+PY
+if PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" \
+    --build-dir "$UNSAFE_APP_BUILD" "$UNSAFE_APP_OUT" \
+    > "$TMP/unsafe-app.log" 2>&1; then
+  echo "FAIL: packaging accepted unsafe app metadata" >&2
+  exit 1
+fi
+if ! grep -Fq "unsafe app file" "$TMP/unsafe-app.log" ||
+    [ -e "$UNSAFE_APP_OUT" ]; then
+  echo "FAIL: unsafe app metadata did not fail before creating output" >&2
+  cat "$TMP/unsafe-app.log" >&2
   exit 1
 fi
 
