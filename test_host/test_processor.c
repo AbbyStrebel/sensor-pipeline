@@ -68,6 +68,91 @@ static void test_push_rejects_null_args(void)
     TEST_ASSERT_EQUAL(PROCESSOR_ERR_NULL_ARG, processor_filter_push(&f, 1.0F, NULL));
 }
 
+static void assert_filter_state_equal(const processor_filter_t *expected,
+                                      const processor_filter_t *actual)
+{
+    TEST_ASSERT_EQUAL_UINT(expected->window, actual->window);
+    TEST_ASSERT_EQUAL_UINT(expected->count, actual->count);
+    TEST_ASSERT_EQUAL_UINT(expected->head, actual->head);
+    TEST_ASSERT_EQUAL_DOUBLE(expected->running_sum, actual->running_sum);
+    for (size_t i = 0; i < PROCESSOR_MAX_WINDOW; ++i) {
+        TEST_ASSERT_EQUAL_FLOAT(expected->samples[i], actual->samples[i]);
+    }
+}
+
+static void assert_non_finite_inputs_preserve_state(processor_filter_t *f, float *out)
+{
+    static const float non_finite[] = {NAN, INFINITY, -INFINITY};
+
+    for (size_t i = 0; i < sizeof(non_finite) / sizeof(non_finite[0]); ++i) {
+        processor_filter_t expected_filter = *f;
+        float              expected_out    = *out;
+
+        TEST_ASSERT_EQUAL(PROCESSOR_ERR_NON_FINITE, processor_filter_push(f, non_finite[i], out));
+        assert_filter_state_equal(&expected_filter, f);
+        TEST_ASSERT_EQUAL_FLOAT(expected_out, *out);
+    }
+}
+
+static void test_non_finite_input_preserves_empty_filter(void)
+{
+    processor_filter_t f;
+    float              out = 17.0F;
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, 3U));
+
+    assert_non_finite_inputs_preserve_state(&f, &out);
+
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 3.0F, &out));
+    TEST_ASSERT_EQUAL_FLOAT(3.0F, out);
+}
+
+static void test_non_finite_input_preserves_partially_filled_filter(void)
+{
+    processor_filter_t f;
+    float              out = 0.0F;
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, 4U));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 2.0F, &out));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 4.0F, &out));
+    TEST_ASSERT_EQUAL_FLOAT(3.0F, out);
+
+    assert_non_finite_inputs_preserve_state(&f, &out);
+
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 6.0F, &out));
+    TEST_ASSERT_EQUAL_FLOAT(4.0F, out);
+}
+
+static void test_non_finite_input_preserves_full_filter(void)
+{
+    processor_filter_t f;
+    float              out = 0.0F;
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, 3U));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 1.0F, &out));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 2.0F, &out));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 3.0F, &out));
+    TEST_ASSERT_EQUAL_FLOAT(2.0F, out);
+
+    assert_non_finite_inputs_preserve_state(&f, &out);
+
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 4.0F, &out));
+    TEST_ASSERT_EQUAL_FLOAT(3.0F, out);
+}
+
+static void test_non_finite_input_preserves_wrapped_filter(void)
+{
+    processor_filter_t f;
+    float              out = 0.0F;
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, 3U));
+    for (size_t i = 1U; i <= 5U; ++i) {
+        TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, (float)i, &out));
+    }
+    TEST_ASSERT_EQUAL_FLOAT(4.0F, out);
+
+    assert_non_finite_inputs_preserve_state(&f, &out);
+
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 6.0F, &out));
+    TEST_ASSERT_EQUAL_FLOAT(5.0F, out);
+}
+
 static void test_average_before_window_fills(void)
 {
     processor_filter_t f;
@@ -115,6 +200,10 @@ int main(void)
     RUN_TEST(test_bad_reinit_preserves_valid_filter);
     RUN_TEST(test_init_rejects_null_and_bad_windows);
     RUN_TEST(test_push_rejects_null_args);
+    RUN_TEST(test_non_finite_input_preserves_empty_filter);
+    RUN_TEST(test_non_finite_input_preserves_partially_filled_filter);
+    RUN_TEST(test_non_finite_input_preserves_full_filter);
+    RUN_TEST(test_non_finite_input_preserves_wrapped_filter);
     RUN_TEST(test_average_before_window_fills);
     RUN_TEST(test_steady_state_slides_over_window);
     RUN_TEST(test_window_of_one_is_passthrough);

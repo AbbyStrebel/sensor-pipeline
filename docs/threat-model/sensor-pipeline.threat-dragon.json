@@ -368,12 +368,12 @@
               "threats": [
                 {
                   "id": "t10",
-                  "status": "Open",
+                  "status": "Mitigated",
                   "severity": "Medium",
                   "type": "Tampering",
-                  "title": "T-23: NaN/Inf permanently poisons moving average",
+                  "title": "T-23: Non-finite input could poison moving average",
                   "description": "See docs/threat-model/THREAT_MODEL.md",
-                  "mitigation": "Reject non-finite samples; add host tests.",
+                  "mitigation": "Reject non-finite samples before mutation; host tests verify preserved state and reporter handling.",
                   "modelType": "STRIDE",
                   "new": false,
                   "number": 10,

@@ -25,6 +25,7 @@ typedef enum {
     PROCESSOR_OK = 0,
     PROCESSOR_ERR_NULL_ARG,
     PROCESSOR_ERR_BAD_WINDOW,
+    PROCESSOR_ERR_NON_FINITE,
 } processor_status_t;
 
 /**
@@ -68,10 +69,15 @@ processor_status_t processor_filter_init(processor_filter_t *f, size_t window);
 
 /**
  * @brief Push one sample and get the current moving average.
+ *
+ * Non-finite samples are rejected without changing the filter state or @p out.
+ * A later finite sample continues from the last valid filter state.
+ *
  * @param f    initialised filter (must not be NULL)
- * @param in   new sample value
+ * @param in   new finite sample value
  * @param out  receives the moving average over the current window (must not be NULL)
- * @return PROCESSOR_OK on success, error code otherwise.
+ * @return PROCESSOR_OK on success, PROCESSOR_ERR_NULL_ARG for a null pointer,
+ *         or PROCESSOR_ERR_NON_FINITE when @p in is NaN or infinity.
  */
 processor_status_t processor_filter_push(processor_filter_t *f, float in, float *out);
 

@@ -4,6 +4,8 @@
  */
 #include "processor.h"
 
+#include <math.h>
+
 processor_status_t processor_validate_window(size_t window)
 {
     if (window == 0U || window > PROCESSOR_MAX_WINDOW) {
@@ -38,6 +40,9 @@ processor_status_t processor_filter_push(processor_filter_t *f, float in, float 
 {
     if (f == NULL || out == NULL) {
         return PROCESSOR_ERR_NULL_ARG;
+    }
+    if (!isfinite(in)) {
+        return PROCESSOR_ERR_NON_FINITE;
     }
 
     /* If the window is full, subtract the value we are about to overwrite. */
