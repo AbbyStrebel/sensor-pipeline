@@ -25,6 +25,7 @@ static const char *TAG = "reporter";
 typedef struct {
     QueueHandle_t      in_queue;
     reporter_config_t *config;
+    processor_filter_t filter;
     size_t             initial_window;
 } reporter_context_t;
 
@@ -87,15 +88,10 @@ static void reporter_task(void *arg)
 {
     (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-    reporter_context_t *context = (reporter_context_t *)arg;
-    processor_filter_t  filter;
+    reporter_context_t *context        = (reporter_context_t *)arg;
+    processor_filter_t *filter         = &context->filter;
     size_t              current_window = context->initial_window;
-    processor_status_t  status         = processor_filter_init(&filter, current_window);
-    if (status != PROCESSOR_OK) {
-        ESP_LOGE(TAG, "failed to initialize filter: %d", (int)status);
-        vTaskDelete(NULL);
-        return;
-    }
+    processor_status_t  status;
 
     for (;;) {
         sample_t s;
@@ -111,7 +107,7 @@ static void reporter_task(void *arg)
         if (read_window(context->config, &w) != 0) {
             ESP_LOGW(TAG, "failed to read config; keeping window %u", (unsigned)current_window);
         } else if (w != current_window) {
-            status = processor_filter_init(&filter, w);
+            status = processor_filter_init(filter, w);
             if (status == PROCESSOR_OK) {
                 current_window = w;
                 ESP_LOGI(TAG, "window changed to %u", (unsigned)current_window);
@@ -122,7 +118,7 @@ static void reporter_task(void *arg)
 
         /* Delegate the actual math to the host-tested pure logic (ADR-0001). */
         float smoothed;
-        status = processor_filter_push(&filter, s.value, &smoothed);
+        status = processor_filter_push(filter, s.value, &smoothed);
         if (status != PROCESSOR_OK) {
             ESP_LOGE(TAG, "filter push failed: %d", (int)status);
             continue;
@@ -149,8 +145,16 @@ int reporter_create(QueueHandle_t in_queue, reporter_config_t *config, TaskHandl
         return 1;
     }
 
+    processor_filter_t initial_filter;
+    processor_status_t status = processor_filter_init(&initial_filter, initial_window);
+    if (status != PROCESSOR_OK) {
+        ESP_LOGE(TAG, "failed to initialize filter: %d", (int)status);
+        return 1;
+    }
+
     s_context.in_queue       = in_queue;
     s_context.config         = config;
+    s_context.filter         = initial_filter;
     s_context.initial_window = initial_window;
 
     TaskHandle_t created = NULL;
