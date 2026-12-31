@@ -67,7 +67,17 @@ make -C test_host test
 make -C test_host asan
 make -C test_host valgrind
 make -C test_host coverage
+```
 
+The coverage target instruments the first-party processor, reporter, sampler,
+and app-core sources executed by the native suites. It writes
+`test_host/coverage.xml` and fails if the report is missing or coverage drops
+below 90% of lines, 100% of functions, or 80% of branches. External Unity
+code, test/fake code, and hardware-only firmware entry points are outside this
+host metric. Run `make -C test_host coverage` with `gcovr` installed to
+reproduce the gate and summary.
+
+```sh
 # Lint gate (static analysis + formatting):
 pre-commit run --all-files   # clang-format + cppcheck + hygiene
 ./tools/cppcheck.sh          # cppcheck alone

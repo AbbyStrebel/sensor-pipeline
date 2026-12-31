@@ -44,14 +44,19 @@ test: clean $(BIN)
 $(BIN): $(SRCS)
 	$(CC) $(CFLAGS) $(SRCS) -o $(BIN) $(LDFLAGS)
 
+COVERAGE_FILTERS := --filter '$(PROC_DIR)/' --filter '$(REPORTER_DIR)/' \
+                    --filter '$(SAMPLER_DIR)/' --filter '$(APP_CORE_DIR)/'
+COVERAGE_LIMITS := --fail-under-line 90 --fail-under-function 100 \
+                   --fail-under-branch 80
+
 coverage: CFLAGS += --coverage
 coverage: LDFLAGS += --coverage
 coverage: clean $(BIN)
 	./$(BIN)
 	@echo "---- coverage ----"
-	@gcovr --root .. --filter '$(PROC_DIR)/' --print-summary --txt 2>/dev/null \
-	  || gcov -b $(BIN)-processor 2>/dev/null \
-	  || gcov processor.c 2>/dev/null
+	gcovr --root .. $(COVERAGE_FILTERS) $(COVERAGE_LIMITS) \
+	      --print-summary --txt --xml coverage.xml
+	test -s coverage.xml
 
 valgrind: clean $(BIN)
 	valgrind --leak-check=full --error-exitcode=1 ./$(BIN)
