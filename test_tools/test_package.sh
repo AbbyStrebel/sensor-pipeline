@@ -64,4 +64,32 @@ if [ "${#archives[@]}" -ne 1 ]; then
 fi
 python3 "$ROOT/test_tools/test_package_integrity.py" "${archives[0]}"
 
+python3 - "$PROJECT/build/flasher_args.json" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as handle:
+    data = json.load(handle)
+data["extra_esptool_args"]["chip"] = "x/../../../outside"
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(data, handle)
+PY
+victim="$TMP/outside-unknown"
+mkdir -p "$victim"
+printf 'must remain untouched\n' > "$victim/sentinel"
+if PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" > "$TMP/unsafe-target.log" 2>&1; then
+  echo "FAIL: packaging accepted unsafe target metadata" >&2
+  exit 1
+fi
+if ! grep -Fq "unsafe target" "$TMP/unsafe-target.log"; then
+  echo "FAIL: unsafe target failure did not explain the rejection" >&2
+  cat "$TMP/unsafe-target.log" >&2
+  exit 1
+fi
+if [ ! -f "$victim/sentinel" ] || ! grep -Fxq "must remain untouched" "$victim/sentinel"; then
+  echo "FAIL: unsafe target modified files outside the output directory" >&2
+  exit 1
+fi
+
 echo "package fixture test passed"

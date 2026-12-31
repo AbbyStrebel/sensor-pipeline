@@ -28,6 +28,12 @@ fi
 APP_BIN_REL="$(python3 -c "import json;print(json.load(open('$FA_JSON'))['app']['file'])")"
 APP_NAME="$(basename "${APP_BIN_REL%.bin}")"             # e.g. sensor_pipeline
 TARGET="$(python3 -c "import json;print(json.load(open('$FA_JSON')).get('extra_esptool_args',{}).get('chip','esp32'))")"
+case "$TARGET" in
+  ""|.|..|*[!A-Za-z0-9._+-]*)
+    echo "error: unsafe target in $FA_JSON: $TARGET" >&2
+    exit 1
+    ;;
+esac
 
 GIT_COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 GIT_REF="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo unknown)"
@@ -35,6 +41,23 @@ IDF_VERSION="$(idf.py --version 2>/dev/null | head -1 || echo unknown)"
 BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 OUT="$OUT_BASE/${APP_NAME}-${TARGET}-${GIT_REF}"
+TARBALL="$OUT_BASE/${APP_NAME}-${TARGET}-${GIT_REF}.tar.gz"
+python3 - "$OUT_BASE" "$OUT" "$TARBALL" <<'PY'
+from pathlib import Path
+import sys
+
+base = Path(sys.argv[1]).resolve()
+for label, value in (("output directory", sys.argv[2]), ("tarball", sys.argv[3])):
+    path = Path(value).resolve()
+    try:
+        path.relative_to(base)
+    except ValueError:
+        print(f"error: {label} resolves outside output directory: {value}", file=sys.stderr)
+        sys.exit(1)
+    if path == base:
+        print(f"error: {label} resolves to output directory: {value}", file=sys.stderr)
+        sys.exit(1)
+PY
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
@@ -119,7 +142,6 @@ PY
 )
 
 # --- Tarball ---
-TARBALL="$OUT_BASE/${APP_NAME}-${TARGET}-${GIT_REF}.tar.gz"
 tar -C "$OUT_BASE" -czf "$TARBALL" "$(basename "$OUT")"
 
 echo
