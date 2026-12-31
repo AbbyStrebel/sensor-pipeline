@@ -1,0 +1,96 @@
+name: Generate on-target Python lock
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lock:
+    name: Generate hashed lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+
+      - name: Resolve and hash dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/resolver"
+          resolver_python="$RUNNER_TEMP/resolver/bin/python"
+          cat > requirements.in <<'EOF'
+          pytest-embedded==2.9.3
+          pytest-embedded-idf==2.9.3
+          pytest-embedded-serial-esp==2.9.3
+          EOF
+          "$resolver_python" -m pip install \
+            --dry-run --ignore-installed --only-binary=:all: \
+            --report resolution.json -r requirements.in
+          "$resolver_python" - <<'PY'
+          import json
+          import platform
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path('resolution.json').read_text())
+          requirements = []
+          for item in report['install']:
+              metadata = item['metadata']
+              hashes = item['download_info']['archive_info'].get('hashes', {})
+              digest = hashes.get('sha256')
+              if not digest or len(digest) != 64:
+                  raise SystemExit(f"missing SHA-256 for {metadata['name']}")
+              requirements.append(
+                  f"{metadata['name']}=={metadata['version']} \\\n"
+                  f"    --hash=sha256:{digest}"
+              )
+
+          header = (
+              "# Generated from requirements.in by pip's resolver on "
+              f"CPython {platform.python_version()}, {platform.system()} "
+              f"{platform.machine()}.\n"
+              "# Regenerate through the audited lock-generation workflow.\n"
+          )
+          Path('on-target.txt').write_text(
+              header + '\n' + '\n'.join(sorted(requirements, key=str.lower)) + '\n'
+          )
+          pip_version = subprocess.check_output(
+              [sys.executable, '-m', 'pip', '--version'], text=True
+          ).strip()
+          Path('provenance.txt').write_text(
+              f"python={platform.python_version()}\n"
+              f"platform={platform.platform()}\n"
+              f"machine={platform.machine()}\n"
+              f"{pip_version}\n"
+          )
+          PY
+
+      - name: Smoke-test locked install
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/bin/python" -m pip install \
+            --require-hashes --only-binary=:all: -r on-target.txt
+          "$RUNNER_TEMP/smoke/bin/python" -c \
+            'import pytest_embedded, pytest_embedded_idf, pytest_embedded_serial_esp'
+
+      - name: Upload lock evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: on-target-lock-${{ github.run_id }}
+          path: |
+            on-target.txt
+            requirements.in
+            resolution.json
+            provenance.txt
+          if-no-files-found: error
+          retention-days: 1
