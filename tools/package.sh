@@ -28,13 +28,36 @@ fi
 APP_BIN_REL="$(python3 -c "import json;print(json.load(open('$FA_JSON'))['app']['file'])")"
 APP_NAME="$(basename "${APP_BIN_REL%.bin}")"             # e.g. sensor_pipeline
 TARGET="$(python3 -c "import json;print(json.load(open('$FA_JSON')).get('extra_esptool_args',{}).get('chip','esp32'))")"
+case "$TARGET" in
+  ""|.|..|*[!A-Za-z0-9._+-]*)
+    echo "error: unsafe target in $FA_JSON: $TARGET" >&2
+    exit 1
+    ;;
+esac
 
 GIT_COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 GIT_REF="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo unknown)"
 IDF_VERSION="$(idf.py --version 2>/dev/null | head -1 || echo unknown)"
 BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-OUT="$OUT_BASE/${APP_NAME}-${GIT_REF}"
+OUT="$OUT_BASE/${APP_NAME}-${TARGET}-${GIT_REF}"
+TARBALL="$OUT_BASE/${APP_NAME}-${TARGET}-${GIT_REF}.tar.gz"
+python3 - "$OUT_BASE" "$OUT" "$TARBALL" <<'PY'
+from pathlib import Path
+import sys
+
+base = Path(sys.argv[1]).resolve()
+for label, value in (("output directory", sys.argv[2]), ("tarball", sys.argv[3])):
+    path = Path(value).resolve()
+    try:
+        path.relative_to(base)
+    except ValueError:
+        print(f"error: {label} resolves outside output directory: {value}", file=sys.stderr)
+        sys.exit(1)
+    if path == base:
+        print(f"error: {label} resolves to output directory: {value}", file=sys.stderr)
+        sys.exit(1)
+PY
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
@@ -63,10 +86,22 @@ PY
 cp "$BUILD/${APP_NAME}.elf"                            "$OUT/${APP_NAME}.elf"
 cp "$BUILD/${APP_NAME}.map"                            "$OUT/${APP_NAME}.map"
 
-# --- Checksums (over everything copied so far) ---
-( cd "$OUT" && sha256sum ./* > SHA256SUMS )
+# --- flash.sh: one-command flash helper (reads flash_args) ---
+cat > "$OUT/flash.sh" <<EOF
+#!/usr/bin/env bash
+# Flash this bundle to an ESP32. Usage: ./flash.sh [PORT]
+# Requires esptool (pip install esptool, or from ESP-IDF).
+set -euo pipefail
+PORT="\${1:-/dev/ttyUSB0}"
+cd "\$(dirname "\$0")"
+echo "Flashing ${APP_NAME} (${GIT_REF}) to \$PORT ..."
+exec esptool --chip ${TARGET} -p "\$PORT" -b 460800 \
+  --before default-reset --after hard-reset write-flash \
+  @flash_args
+EOF
+chmod +x "$OUT/flash.sh"
 
-# --- manifest.json (build metadata + per-file sizes/sha) ---
+# --- manifest.json (build metadata + payload sizes/sha) ---
 python3 - "$OUT" "$APP_NAME" "$TARGET" "$GIT_COMMIT" "$GIT_REF" "$IDF_VERSION" "$BUILD_TIME" <<'PY'
 import json, os, sys, hashlib
 out, app, target, commit, ref, idf, ts = sys.argv[1:8]
@@ -79,7 +114,7 @@ def sha256(p):
 files = {}
 for name in sorted(os.listdir(out)):
     p = os.path.join(out, name)
-    if os.path.isfile(p) and name not in ('manifest.json',):
+    if os.path.isfile(p) and name not in ('manifest.json', 'SHA256SUMS'):
         files[name] = {"size": os.path.getsize(p), "sha256": sha256(p)}
 manifest = {
     "project": app,
@@ -96,23 +131,17 @@ with open(os.path.join(out, "manifest.json"), "w") as f:
 print("wrote manifest.json with", len(files), "files")
 PY
 
-# --- flash.sh: one-command flash helper (reads flash_args) ---
-cat > "$OUT/flash.sh" <<EOF
-#!/usr/bin/env bash
-# Flash this bundle to an ESP32. Usage: ./flash.sh [PORT]
-# Requires esptool (pip install esptool, or from ESP-IDF).
-set -euo pipefail
-PORT="\${1:-/dev/ttyUSB0}"
-cd "\$(dirname "\$0")"
-echo "Flashing ${APP_NAME} (${GIT_REF}) to \$PORT ..."
-exec esptool --chip ${TARGET} -p "\$PORT" -b 460800 \\
-  --before default-reset --after hard-reset write-flash \\
-  @flash_args
-EOF
-chmod +x "$OUT/flash.sh"
+# --- Checksums (over every distributable file except SHA256SUMS itself) ---
+(
+  cd "$OUT"
+  for file in *; do
+    if [ -f "$file" ] && [ "$file" != SHA256SUMS ]; then
+      sha256sum "$file"
+    fi
+  done > SHA256SUMS
+)
 
 # --- Tarball ---
-TARBALL="$OUT_BASE/${APP_NAME}-${GIT_REF}.tar.gz"
 tar -C "$OUT_BASE" -czf "$TARBALL" "$(basename "$OUT")"
 
 echo
