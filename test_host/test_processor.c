@@ -26,6 +26,29 @@ void tearDown(void)
 {
 }
 
+static void test_window_validation_boundaries(void)
+{
+    TEST_ASSERT_EQUAL(PROCESSOR_ERR_BAD_WINDOW, processor_validate_window(0U));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_validate_window(1U));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_validate_window(PROCESSOR_MAX_WINDOW));
+    TEST_ASSERT_EQUAL(PROCESSOR_ERR_BAD_WINDOW,
+                      processor_validate_window(PROCESSOR_MAX_WINDOW + 1U));
+}
+
+static void test_bad_reinit_preserves_valid_filter(void)
+{
+    processor_filter_t f;
+    float              out = 0.0F;
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_init(&f, 2U));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 2.0F, &out));
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 4.0F, &out));
+
+    TEST_ASSERT_EQUAL(PROCESSOR_ERR_BAD_WINDOW, processor_filter_init(&f, 0U));
+    TEST_ASSERT_EQUAL_UINT(2U, f.window);
+    TEST_ASSERT_EQUAL(PROCESSOR_OK, processor_filter_push(&f, 6.0F, &out));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5F, 5.0F, out);
+}
+
 static void test_init_rejects_null_and_bad_windows(void)
 {
     processor_filter_t f;
@@ -83,13 +106,18 @@ static void test_window_of_one_is_passthrough(void)
     TEST_ASSERT_FLOAT_WITHIN(1e-5F, -7.0F, out);
 }
 
+void run_runtime_safety_tests(void);
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_window_validation_boundaries);
+    RUN_TEST(test_bad_reinit_preserves_valid_filter);
     RUN_TEST(test_init_rejects_null_and_bad_windows);
     RUN_TEST(test_push_rejects_null_args);
     RUN_TEST(test_average_before_window_fills);
     RUN_TEST(test_steady_state_slides_over_window);
     RUN_TEST(test_window_of_one_is_passthrough);
+    run_runtime_safety_tests();
     return UNITY_END();
 }

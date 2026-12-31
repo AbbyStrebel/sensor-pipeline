@@ -48,7 +48,18 @@ typedef struct {
 } processor_filter_t;
 
 /**
+ * @brief Validate a moving-average window size.
+ * @param window  window size to validate
+ * @return PROCESSOR_OK when window is 1..PROCESSOR_MAX_WINDOW,
+ *         PROCESSOR_ERR_BAD_WINDOW otherwise.
+ */
+processor_status_t processor_validate_window(size_t window);
+
+/**
  * @brief Initialise a moving-average filter.
+ *
+ * If @p window is invalid, an existing filter state is left unchanged.
+ *
  * @param f       filter to initialise (must not be NULL)
  * @param window  window size, 1..PROCESSOR_MAX_WINDOW
  * @return PROCESSOR_OK on success, error code otherwise.

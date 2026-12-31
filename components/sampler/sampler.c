@@ -13,6 +13,7 @@
 #include "esp_log.h"
 
 #include <math.h>
+#include <stddef.h>
 
 static const char *TAG = "sampler";
 
@@ -25,10 +26,6 @@ static const char *TAG = "sampler";
 /** Priority of the sampler task (higher number = higher priority). */
 #define SAMPLER_PRIORITY 5
 
-/* The queue this task sends to. Set once in sampler_start() before the task
- * runs, then only read by the task — so no locking needed. */
-static QueueHandle_t s_out_queue;
-
 /**
  * @brief The task function. Runs forever; never returns.
  *
@@ -38,11 +35,13 @@ static QueueHandle_t s_out_queue;
  */
 static void sampler_task(void *arg)
 {
-    (void)arg; /* unused */
+    (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-    uint32_t seq = 0;
+    QueueHandle_t out_queue = (QueueHandle_t)arg;
+    uint32_t      seq       = 0;
 
-    /* vTaskDelayUntil needs a reference "last wake time", seeded with now. */
+    /* vTaskDelayUntil needs a reference "last wake time", seeded only after
+     * the startup transaction has activated this task. */
     TickType_t       last_wake    = xTaskGetTickCount();
     const TickType_t period_ticks = pdMS_TO_TICKS(SAMPLER_PERIOD_MS);
 
@@ -57,7 +56,7 @@ static void sampler_task(void *arg)
         /* Send a COPY of `s` into the queue. The last arg is how long to block
          * if the queue is full; 0 = don't block, just try. We log if it fails
          * (queue full = the consumer isn't keeping up). */
-        if (xQueueSend(s_out_queue, &s, 0) != pdTRUE) {
+        if (xQueueSend(out_queue, &s, 0) != pdTRUE) {
             ESP_LOGW(TAG, "queue full, dropped sample seq=%u", (unsigned)seq);
         }
 
@@ -72,23 +71,30 @@ static void sampler_task(void *arg)
     }
 }
 
-int sampler_start(QueueHandle_t out_queue)
+int sampler_create(QueueHandle_t out_queue, TaskHandle_t *task)
 {
-    if (out_queue == NULL) {
-        ESP_LOGE(TAG, "out_queue is NULL");
+    if (task != NULL) {
+        *task = NULL;
+    }
+    if (out_queue == NULL || task == NULL) {
+        ESP_LOGE(TAG, "null arg");
         return 1;
     }
-    s_out_queue = out_queue;
 
-    /* Create the task. The scheduler will start running it. Returns pdPASS on
-     * success, or pdFAIL if there wasn't enough heap for the task's stack. */
-    BaseType_t ok =
-        xTaskCreate(sampler_task, "sampler", SAMPLER_STACK_WORDS, NULL, SAMPLER_PRIORITY, NULL);
+    TaskHandle_t created = NULL;
+    BaseType_t   ok      = xTaskCreate(sampler_task, "sampler", SAMPLER_STACK_WORDS, out_queue,
+                                       SAMPLER_PRIORITY, &created);
     if (ok != pdPASS) {
         ESP_LOGE(TAG, "failed to create sampler task");
         return 1;
     }
 
-    ESP_LOGI(TAG, "sampler started (period=%dms)", SAMPLER_PERIOD_MS);
+    *task = created;
     return 0;
+}
+
+void sampler_activate(TaskHandle_t task)
+{
+    ESP_LOGI(TAG, "sampler started (period=%dms)", SAMPLER_PERIOD_MS);
+    (void)xTaskNotifyGive(task);
 }

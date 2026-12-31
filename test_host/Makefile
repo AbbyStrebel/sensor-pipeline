@@ -1,8 +1,8 @@
-# Host unit-test build for the pure `processor` logic.
+# Host unit-test build for processor and runtime-safety logic.
 #
-# Plain native gcc build (NOT the ESP-IDF linux target). Because `processor`
-# has no IDF dependencies, this compiles in well under a second, produces
-# working gcov coverage, and runs cleanly under valgrind.
+# Plain native gcc build (NOT the ESP-IDF linux target). Production processor,
+# runtime task, and composition sources compile against minimal deterministic
+# FreeRTOS/ESP_LOG fakes, keeping startup wiring testable without hardware.
 #
 # Targets:
 #   make test       build and run the unit tests
@@ -17,13 +17,23 @@
 CC      ?= gcc
 IDF_PATH ?= $(HOME)/esp/esp-idf
 UNITY_DIR ?= $(IDF_PATH)/components/unity/unity/src
-PROC_DIR  := ../components/processor
+PROC_DIR     := ../components/processor
+REPORTER_DIR := ../components/reporter
+SAMPLER_DIR  := ../components/sampler
+APP_CORE_DIR := ../components/app_core
+CONTRACTS_DIR := ../components/contracts
+FAKES_DIR    := fakes
 
 CFLAGS  := -std=c11 -Wall -Wextra -Werror -O0 -g \
-           -I$(UNITY_DIR) -I$(PROC_DIR)/include
-LDFLAGS := -lm
+           -I$(FAKES_DIR) -I$(UNITY_DIR) -I$(PROC_DIR)/include \
+           -I$(REPORTER_DIR)/include -I$(SAMPLER_DIR)/include \
+           -I$(APP_CORE_DIR)/include -I$(CONTRACTS_DIR)/include
+LDFLAGS := -lm -Wl,--wrap=processor_filter_init -Wl,--wrap=processor_filter_push
 
-SRCS := test_processor.c $(UNITY_DIR)/unity.c $(PROC_DIR)/processor.c
+SRCS := test_processor.c test_runtime_safety.c $(UNITY_DIR)/unity.c \
+        $(PROC_DIR)/processor.c $(REPORTER_DIR)/reporter.c \
+        $(SAMPLER_DIR)/sampler.c $(APP_CORE_DIR)/app_core.c \
+        $(FAKES_DIR)/fake_freertos.c $(FAKES_DIR)/fake_processor.c
 BIN  := test_host
 
 .PHONY: test coverage valgrind asan clean
