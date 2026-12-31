@@ -74,7 +74,8 @@ static void assert_filter_state_equal(const processor_filter_t *expected,
     TEST_ASSERT_EQUAL_UINT(expected->window, actual->window);
     TEST_ASSERT_EQUAL_UINT(expected->count, actual->count);
     TEST_ASSERT_EQUAL_UINT(expected->head, actual->head);
-    TEST_ASSERT_EQUAL_DOUBLE(expected->running_sum, actual->running_sum);
+    TEST_ASSERT_EQUAL_MEMORY(&expected->running_sum, &actual->running_sum,
+                             sizeof(expected->running_sum));
     for (size_t i = 0; i < PROCESSOR_MAX_WINDOW; ++i) {
         TEST_ASSERT_EQUAL_FLOAT(expected->samples[i], actual->samples[i]);
     }
