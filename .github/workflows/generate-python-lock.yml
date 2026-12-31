@@ -38,9 +38,15 @@ jobs:
           pytest-embedded-idf==2.9.3
           pytest-embedded-serial-esp==2.9.3
           EOF
+          cat > requirements-build.in <<'EOF'
+          setuptools>=77
+          EOF
           "$resolver_python" -m pip install \
             --dry-run --ignore-installed \
             --report resolution.json -r requirements.in
+          "$resolver_python" -m pip install \
+            --dry-run --ignore-installed \
+            --report build-resolution.json -r requirements-build.in
           "$resolver_python" - <<'PY'
           import json
           import platform
@@ -48,27 +54,35 @@ jobs:
           import sys
           from pathlib import Path
 
-          report = json.loads(Path('resolution.json').read_text())
-          requirements = []
-          for item in report['install']:
-              metadata = item['metadata']
-              hashes = item['download_info']['archive_info'].get('hashes', {})
-              digest = hashes.get('sha256')
-              if not digest or len(digest) != 64:
-                  raise SystemExit(f"missing SHA-256 for {metadata['name']}")
-              requirements.append(
-                  f"{metadata['name']}=={metadata['version']} \\\n"
-                  f"    --hash=sha256:{digest}"
+          def write_lock(report_path, lock_path, source_path):
+              report = json.loads(Path(report_path).read_text())
+              requirements = []
+              for item in report['install']:
+                  metadata = item['metadata']
+                  hashes = item['download_info']['archive_info'].get('hashes', {})
+                  digest = hashes.get('sha256')
+                  if not digest or len(digest) != 64:
+                      raise SystemExit(f"missing SHA-256 for {metadata['name']}")
+                  requirements.append(
+                      f"{metadata['name']}=={metadata['version']} \\\n"
+                      f"    --hash=sha256:{digest}"
+                  )
+
+              header = (
+                  f"# Generated from {source_path} by pip's resolver on "
+                  f"CPython {platform.python_version()}, {platform.system()} "
+                  f"{platform.machine()}.\n"
+                  "# Regenerate through the audited lock-generation workflow.\n"
+              )
+              Path(lock_path).write_text(
+                  header + '\n' + '\n'.join(sorted(requirements, key=str.lower)) + '\n'
               )
 
-          header = (
-              "# Generated from requirements.in by pip's resolver on "
-              f"CPython {platform.python_version()}, {platform.system()} "
-              f"{platform.machine()}.\n"
-              "# Regenerate through the audited lock-generation workflow.\n"
-          )
-          Path('on-target.txt').write_text(
-              header + '\n' + '\n'.join(sorted(requirements, key=str.lower)) + '\n'
+          write_lock('resolution.json', 'on-target.txt', 'requirements.in')
+          write_lock(
+              'build-resolution.json',
+              'on-target-build.txt',
+              'requirements-build.in',
           )
           pip_version = subprocess.check_output(
               [sys.executable, '-m', 'pip', '--version'], text=True
@@ -87,7 +101,9 @@ jobs:
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/smoke"
           "$RUNNER_TEMP/smoke/bin/python" -m pip install \
-            --require-hashes -r on-target.txt
+            --require-hashes -r on-target-build.txt
+          "$RUNNER_TEMP/smoke/bin/python" -m pip install \
+            --require-hashes --no-build-isolation -r on-target.txt
           "$RUNNER_TEMP/smoke/bin/python" -c \
             'import pytest_embedded, pytest_embedded_idf, pytest_embedded_serial_esp'
 
@@ -97,8 +113,11 @@ jobs:
           name: on-target-lock-${{ github.run_id }}-${{ matrix.arch }}
           path: |
             on-target.txt
+            on-target-build.txt
             requirements.in
+            requirements-build.in
             resolution.json
+            build-resolution.json
             provenance.txt
           if-no-files-found: error
           retention-days: 1
