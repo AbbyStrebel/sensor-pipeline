@@ -1,0 +1,640 @@
+{
+  "version": "2.3.0",
+  "summary": {
+    "title": "sensor-pipeline",
+    "owner": "AbbyStrebel",
+    "description": "Draft v0.1. Pipeline and device threat model. See THREAT_MODEL.md.",
+    "id": 0
+  },
+  "detail": {
+    "contributors": [],
+    "diagrams": [
+      {
+        "id": 0,
+        "title": "Delivery pipeline and device",
+        "diagramType": "STRIDE",
+        "placeholder": "",
+        "thumbnail": "./public/content/images/thumbnail.stride.jpg",
+        "version": "2.3.0",
+        "cells": [
+          {
+            "id": "c1",
+            "shape": "actor",
+            "position": {
+              "x": 20,
+              "y": 40
+            },
+            "size": {
+              "width": 160,
+              "height": 80
+            },
+            "attrs": {
+              "text": {
+                "text": "Contributor / fork PR"
+              }
+            },
+            "visible": true,
+            "zIndex": 1,
+            "data": {
+              "type": "tm.Actor",
+              "name": "Contributor / fork PR",
+              "description": "",
+              "isTrustBoundary": false,
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": false,
+              "threats": []
+            }
+          },
+          {
+            "id": "c2",
+            "shape": "actor",
+            "position": {
+              "x": 20,
+              "y": 420
+            },
+            "size": {
+              "width": 160,
+              "height": 80
+            },
+            "attrs": {
+              "text": {
+                "text": "Release consumer"
+              }
+            },
+            "visible": true,
+            "zIndex": 2,
+            "data": {
+              "type": "tm.Actor",
+              "name": "Release consumer",
+              "description": "",
+              "isTrustBoundary": false,
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": true,
+              "threats": [
+                {
+                  "id": "t6",
+                  "status": "Open",
+                  "severity": "Medium",
+                  "type": "Tampering",
+                  "title": "T-06: SHA256SUMS inside bundle; no signature or attestation",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Phase 5 signing plus build provenance attestation.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 6,
+                  "score": ""
+                }
+              ]
+            }
+          },
+          {
+            "id": "c3",
+            "shape": "store",
+            "position": {
+              "x": 260,
+              "y": 40
+            },
+            "size": {
+              "width": 160,
+              "height": 80
+            },
+            "attrs": {
+              "text": {
+                "text": "Repo + main branch"
+              }
+            },
+            "visible": true,
+            "zIndex": 3,
+            "data": {
+              "type": "tm.Store",
+              "name": "Repo + main branch",
+              "description": "",
+              "isTrustBoundary": false,
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": true,
+              "threats": [
+                {
+                  "id": "t1",
+                  "status": "Open",
+                  "severity": "High",
+                  "type": "Elevation of privilege",
+                  "title": "T-01: Untrusted code runs on self-hosted runner",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Gate: push + main + repo check. Branch protection unknown.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 1,
+                  "score": ""
+                },
+                {
+                  "id": "t7",
+                  "status": "Open",
+                  "severity": "Medium",
+                  "type": "Elevation of privilege",
+                  "title": "T-07: Any writer can push v* tag and trigger contents:write job",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Tag ruleset.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 7,
+                  "score": ""
+                }
+              ]
+            }
+          },
+          {
+            "id": "c4",
+            "shape": "process",
+            "position": {
+              "x": 260,
+              "y": 200
+            },
+            "size": {
+              "width": 200,
+              "height": 100
+            },
+            "attrs": {
+              "text": {
+                "text": "GitHub-hosted CI (build/test/package/release)"
+              }
+            },
+            "visible": true,
+            "zIndex": 4,
+            "data": {
+              "type": "tm.Process",
+              "name": "GitHub-hosted CI (build/test/package/release)",
+              "description": "",
+              "isTrustBoundary": false,
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": true,
+              "threats": [
+                {
+                  "id": "t2",
+                  "status": "Open",
+                  "severity": "High",
+                  "type": "Tampering",
+                  "title": "T-02: Mutable action tags run in CI",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Pin all actions to SHA; add Dependabot.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 2,
+                  "score": ""
+                },
+                {
+                  "id": "t3",
+                  "status": "Open",
+                  "severity": "High",
+                  "type": "Tampering",
+                  "title": "T-03: Mutable espressif/idf container tag",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Pin by digest.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 3,
+                  "score": ""
+                },
+                {
+                  "id": "t5",
+                  "status": "Open",
+                  "severity": "Medium",
+                  "type": "Tampering",
+                  "title": "T-05: Release rebuilds instead of promoting tested artifact",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Release downloads the package artifact.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 5,
+                  "score": ""
+                },
+                {
+                  "id": "t8",
+                  "status": "Open",
+                  "severity": "High",
+                  "type": "Information disclosure",
+                  "title": "T-08: Planned signing key as Actions secret in release job",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "GitHub Environment or sign outside CI.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 8,
+                  "score": ""
+                }
+              ]
+            }
+          },
+          {
+            "id": "c5",
+            "shape": "store",
+            "position": {
+              "x": 260,
+              "y": 420
+            },
+            "size": {
+              "width": 200,
+              "height": 80
+            },
+            "attrs": {
+              "text": {
+                "text": "Artifacts / Releases / Pages"
+              }
+            },
+            "visible": true,
+            "zIndex": 5,
+            "data": {
+              "type": "tm.Store",
+              "name": "Artifacts / Releases / Pages",
+              "description": "",
+              "isTrustBoundary": false,
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": true,
+              "threats": [
+                {
+                  "id": "t6",
+                  "status": "Open",
+                  "severity": "Medium",
+                  "type": "Tampering",
+                  "title": "T-06: SHA256SUMS inside bundle; no signature or attestation",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Phase 5 signing plus build provenance attestation.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 6,
+                  "score": ""
+                }
+              ]
+            }
+          },
+          {
+            "id": "c6",
+            "shape": "process",
+            "position": {
+              "x": 560,
+              "y": 200
+            },
+            "size": {
+              "width": 200,
+              "height": 100
+            },
+            "attrs": {
+              "text": {
+                "text": "Self-hosted runner (on-target)"
+              }
+            },
+            "visible": true,
+            "zIndex": 6,
+            "data": {
+              "type": "tm.Process",
+              "name": "Self-hosted runner (on-target)",
+              "description": "",
+              "isTrustBoundary": false,
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": true,
+              "threats": [
+                {
+                  "id": "t1",
+                  "status": "Open",
+                  "severity": "High",
+                  "type": "Elevation of privilege",
+                  "title": "T-01: Untrusted code runs on self-hosted runner",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Gate: push + main + repo check. Branch protection unknown.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 1,
+                  "score": ""
+                },
+                {
+                  "id": "t4",
+                  "status": "Open",
+                  "severity": "High",
+                  "type": "Tampering",
+                  "title": "T-04: Unpinned pip install on self-hosted runner",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Pin with hashes, use venv.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 4,
+                  "score": ""
+                },
+                {
+                  "id": "t9",
+                  "status": "Open",
+                  "severity": "High",
+                  "type": "Elevation of privilege",
+                  "title": "T-09: Persistent runner pivot into LAN",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Ephemeral runner, VLAN, dedicated user.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 9,
+                  "score": ""
+                }
+              ]
+            }
+          },
+          {
+            "id": "c7",
+            "shape": "process",
+            "position": {
+              "x": 560,
+              "y": 420
+            },
+            "size": {
+              "width": 220,
+              "height": 100
+            },
+            "attrs": {
+              "text": {
+                "text": "ESP32 firmware: sampler -> queue -> reporter"
+              }
+            },
+            "visible": true,
+            "zIndex": 7,
+            "data": {
+              "type": "tm.Process",
+              "name": "ESP32 firmware: sampler -> queue -> reporter",
+              "description": "",
+              "isTrustBoundary": false,
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": true,
+              "threats": [
+                {
+                  "id": "t10",
+                  "status": "Open",
+                  "severity": "Medium",
+                  "type": "Tampering",
+                  "title": "T-23: NaN/Inf permanently poisons moving average",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Reject non-finite samples; add host tests.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 10,
+                  "score": ""
+                },
+                {
+                  "id": "t11",
+                  "status": "Open",
+                  "severity": "Medium",
+                  "type": "Denial of service",
+                  "title": "T-24: Ignored init failure leaves filter uninitialized",
+                  "description": "See docs/threat-model/THREAT_MODEL.md",
+                  "mitigation": "Check init return in reporter.",
+                  "modelType": "STRIDE",
+                  "new": false,
+                  "number": 11,
+                  "score": ""
+                }
+              ]
+            }
+          },
+          {
+            "id": "f1",
+            "shape": "flow",
+            "source": {
+              "cell": "c1"
+            },
+            "target": {
+              "cell": "c3"
+            },
+            "labels": [
+              "F1 PR/push"
+            ],
+            "vertices": [],
+            "zIndex": 21,
+            "width": 200,
+            "height": 100,
+            "data": {
+              "type": "tm.Flow",
+              "name": "F1 PR/push",
+              "description": "",
+              "isBidirectional": false,
+              "isEncrypted": false,
+              "isPublicNetwork": false,
+              "protocol": "",
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": false,
+              "threats": []
+            }
+          },
+          {
+            "id": "f2",
+            "shape": "flow",
+            "source": {
+              "cell": "c3"
+            },
+            "target": {
+              "cell": "c4"
+            },
+            "labels": [
+              "F2 trigger"
+            ],
+            "vertices": [],
+            "zIndex": 22,
+            "width": 200,
+            "height": 100,
+            "data": {
+              "type": "tm.Flow",
+              "name": "F2 trigger",
+              "description": "",
+              "isBidirectional": false,
+              "isEncrypted": false,
+              "isPublicNetwork": false,
+              "protocol": "",
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": false,
+              "threats": []
+            }
+          },
+          {
+            "id": "f3",
+            "shape": "flow",
+            "source": {
+              "cell": "c4"
+            },
+            "target": {
+              "cell": "c5"
+            },
+            "labels": [
+              "F4 upload bundle"
+            ],
+            "vertices": [],
+            "zIndex": 23,
+            "width": 200,
+            "height": 100,
+            "data": {
+              "type": "tm.Flow",
+              "name": "F4 upload bundle",
+              "description": "",
+              "isBidirectional": false,
+              "isEncrypted": false,
+              "isPublicNetwork": false,
+              "protocol": "",
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": false,
+              "threats": []
+            }
+          },
+          {
+            "id": "f4",
+            "shape": "flow",
+            "source": {
+              "cell": "c5"
+            },
+            "target": {
+              "cell": "c6"
+            },
+            "labels": [
+              "F5 download bundle"
+            ],
+            "vertices": [],
+            "zIndex": 24,
+            "width": 200,
+            "height": 100,
+            "data": {
+              "type": "tm.Flow",
+              "name": "F5 download bundle",
+              "description": "",
+              "isBidirectional": false,
+              "isEncrypted": false,
+              "isPublicNetwork": false,
+              "protocol": "",
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": false,
+              "threats": []
+            }
+          },
+          {
+            "id": "f5",
+            "shape": "flow",
+            "source": {
+              "cell": "c3"
+            },
+            "target": {
+              "cell": "c6"
+            },
+            "labels": [
+              "F6 dispatch (main only)"
+            ],
+            "vertices": [],
+            "zIndex": 25,
+            "width": 200,
+            "height": 100,
+            "data": {
+              "type": "tm.Flow",
+              "name": "F6 dispatch (main only)",
+              "description": "",
+              "isBidirectional": false,
+              "isEncrypted": false,
+              "isPublicNetwork": false,
+              "protocol": "",
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": false,
+              "threats": []
+            }
+          },
+          {
+            "id": "f6",
+            "shape": "flow",
+            "source": {
+              "cell": "c6"
+            },
+            "target": {
+              "cell": "c7"
+            },
+            "labels": [
+              "F7 USB flash+serial"
+            ],
+            "vertices": [],
+            "zIndex": 26,
+            "width": 200,
+            "height": 100,
+            "data": {
+              "type": "tm.Flow",
+              "name": "F7 USB flash+serial",
+              "description": "",
+              "isBidirectional": false,
+              "isEncrypted": false,
+              "isPublicNetwork": false,
+              "protocol": "",
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": false,
+              "threats": []
+            }
+          },
+          {
+            "id": "f7",
+            "shape": "flow",
+            "source": {
+              "cell": "c5"
+            },
+            "target": {
+              "cell": "c2"
+            },
+            "labels": [
+              "F8 release download"
+            ],
+            "vertices": [],
+            "zIndex": 27,
+            "width": 200,
+            "height": 100,
+            "data": {
+              "type": "tm.Flow",
+              "name": "F8 release download",
+              "description": "",
+              "isBidirectional": false,
+              "isEncrypted": false,
+              "isPublicNetwork": false,
+              "protocol": "",
+              "outOfScope": false,
+              "reasonOutOfScope": "",
+              "hasOpenThreats": false,
+              "threats": []
+            }
+          },
+          {
+            "id": "tb1",
+            "shape": "trust-boundary-box",
+            "position": {
+              "x": 520,
+              "y": 160
+            },
+            "size": {
+              "width": 300,
+              "height": 400
+            },
+            "attrs": {
+              "text": {
+                "text": "Home LAN / device"
+              }
+            },
+            "zIndex": 0,
+            "data": {
+              "type": "tm.Boundary",
+              "name": "Home LAN / device",
+              "description": "",
+              "isTrustBoundary": true,
+              "hasOpenThreats": false
+            }
+          }
+        ]
+      }
+    ],
+    "diagramTop": 1,
+    "reviewer": "",
+    "threatTop": 11
+  }
+}
