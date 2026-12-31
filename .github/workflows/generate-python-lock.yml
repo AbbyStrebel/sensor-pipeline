@@ -31,7 +31,7 @@ jobs:
           pytest-embedded-serial-esp==2.9.3
           EOF
           "$resolver_python" -m pip install \
-            --dry-run --ignore-installed --only-binary=:all: \
+            --dry-run --ignore-installed \
             --report resolution.json -r requirements.in
           "$resolver_python" - <<'PY'
           import json
@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/smoke"
           "$RUNNER_TEMP/smoke/bin/python" -m pip install \
-            --require-hashes --only-binary=:all: -r on-target.txt
+            --require-hashes -r on-target.txt
           "$RUNNER_TEMP/smoke/bin/python" -c \
             'import pytest_embedded, pytest_embedded_idf, pytest_embedded_serial_esp'
 
