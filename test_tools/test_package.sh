@@ -54,7 +54,8 @@ printf 'ESP-IDF fixture-v5.5\n'
 EOF
 chmod +x "$BIN/idf.py"
 
-PATH="$BIN:$PATH" "$PROJECT/tools/package.sh"
+PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" \
+  --build-dir "$PROJECT/build" --expect-target esp32c6
 
 shopt -s nullglob
 archives=("$PROJECT"/dist/sensor_pipeline-esp32c6-*.tar.gz)
@@ -63,6 +64,18 @@ if [ "${#archives[@]}" -ne 1 ]; then
   exit 1
 fi
 python3 "$ROOT/test_tools/test_package_integrity.py" "${archives[0]}"
+
+if PATH="$BIN:$PATH" "$PROJECT/tools/package.sh" \
+    --build-dir "$PROJECT/build" --expect-target esp32 \
+    > "$TMP/mismatched-target.log" 2>&1; then
+  echo "FAIL: packaging accepted a build for another target" >&2
+  exit 1
+fi
+if ! grep -Fq "does not match expected target" "$TMP/mismatched-target.log"; then
+  echo "FAIL: target mismatch did not explain the rejection" >&2
+  cat "$TMP/mismatched-target.log" >&2
+  exit 1
+fi
 
 python3 - "$PROJECT/build/flasher_args.json" <<'PY'
 import json

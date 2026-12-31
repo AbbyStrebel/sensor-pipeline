@@ -144,6 +144,15 @@ Build it locally anytime:
 python3 test_tools/test_package_integrity.py dist/<app>-<target>-<gitref>.tar.gz
 ```
 
+To package an already-built or downloaded IDF build tree without rebuilding,
+pass its directory and bind it to the intended target:
+
+```sh
+./tools/package.sh --build-dir path/to/build --expect-target esp32c6
+```
+
+The target check rejects a build tree produced for a different chip.
+
 Replace the angle-bracketed values with the bundle's actual app, target, and
 Git ref when running the integrity checker.
 

@@ -10,12 +10,36 @@
 #   - flash.sh                                        (one-command flash helper)
 # ...and a dist/<name>.tar.gz of that directory.
 #
-# Usage: tools/package.sh [output_dir]
-#   Requires a prior `idf.py build`. Default output_dir is ./dist.
+# Usage: tools/package.sh [--build-dir DIR] [--expect-target TARGET] [output_dir]
+#   Requires a prior `idf.py build`. Default build dir is ./build and default
+#   output_dir is ./dist. CI uses --build-dir with downloaded build artifacts.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build"
+EXPECTED_TARGET=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --build-dir)
+      [ "$#" -ge 2 ] || { echo "error: --build-dir requires a directory" >&2; exit 2; }
+      BUILD="$2"
+      shift 2
+      ;;
+    --expect-target)
+      [ "$#" -ge 2 ] || { echo "error: --expect-target requires a target" >&2; exit 2; }
+      EXPECTED_TARGET="$2"
+      shift 2
+      ;;
+    --*)
+      echo "usage: $0 [--build-dir DIR] [--expect-target TARGET] [output_dir]" >&2
+      exit 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+[ "$#" -le 1 ] || { echo "usage: $0 [--build-dir DIR] [--expect-target TARGET] [output_dir]" >&2; exit 2; }
 OUT_BASE="${1:-$ROOT/dist}"
 
 FA_JSON="$BUILD/flasher_args.json"
@@ -34,6 +58,10 @@ case "$TARGET" in
     exit 1
     ;;
 esac
+if [ -n "$EXPECTED_TARGET" ] && [ "$TARGET" != "$EXPECTED_TARGET" ]; then
+  echo "error: build target $TARGET does not match expected target $EXPECTED_TARGET" >&2
+  exit 1
+fi
 
 GIT_COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 GIT_REF="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo unknown)"
