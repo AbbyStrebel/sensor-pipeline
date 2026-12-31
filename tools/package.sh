@@ -10,12 +10,36 @@
 #   - flash.sh                                        (one-command flash helper)
 # ...and a dist/<name>.tar.gz of that directory.
 #
-# Usage: tools/package.sh [output_dir]
-#   Requires a prior `idf.py build`. Default output_dir is ./dist.
+# Usage: tools/package.sh [--build-dir DIR] [--expect-target TARGET] [output_dir]
+#   Requires a prior `idf.py build`. Default build dir is ./build and default
+#   output_dir is ./dist. CI uses --build-dir with downloaded build artifacts.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build"
+EXPECTED_TARGET=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --build-dir)
+      [ "$#" -ge 2 ] || { echo "error: --build-dir requires a directory" >&2; exit 2; }
+      BUILD="$2"
+      shift 2
+      ;;
+    --expect-target)
+      [ "$#" -ge 2 ] || { echo "error: --expect-target requires a target" >&2; exit 2; }
+      EXPECTED_TARGET="$2"
+      shift 2
+      ;;
+    --*)
+      echo "usage: $0 [--build-dir DIR] [--expect-target TARGET] [output_dir]" >&2
+      exit 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+[ "$#" -le 1 ] || { echo "usage: $0 [--build-dir DIR] [--expect-target TARGET] [output_dir]" >&2; exit 2; }
 OUT_BASE="${1:-$ROOT/dist}"
 
 FA_JSON="$BUILD/flasher_args.json"
@@ -24,16 +48,110 @@ if [ ! -f "$FA_JSON" ]; then
   exit 1
 fi
 
-# Derive names/metadata from the build.
-APP_BIN_REL="$(python3 -c "import json;print(json.load(open('$FA_JSON'))['app']['file'])")"
-APP_NAME="$(basename "${APP_BIN_REL%.bin}")"             # e.g. sensor_pipeline
-TARGET="$(python3 -c "import json;print(json.load(open('$FA_JSON')).get('extra_esptool_args',{}).get('chip','esp32'))")"
-case "$TARGET" in
-  ""|.|..|*[!A-Za-z0-9._+-]*)
-    echo "error: unsafe target in $FA_JSON: $TARGET" >&2
+# Derive and validate names/metadata before creating or replacing any output.
+# Pass the metadata path as an argument so spaces and quotes stay data.
+if ! METADATA="$(python3 - "$FA_JSON" <<'PY'
+import json
+from pathlib import PurePosixPath
+import re
+import sys
+
+path = sys.argv[1]
+safe_segment = re.compile(r"[A-Za-z0-9._+-]+")
+safe_offset = re.compile(r"(?:0x)?[0-9A-Fa-f]+")
+
+
+def fail(message):
+    print(f"error: {message} in {path}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def safe_name(value):
+    return (
+        isinstance(value, str)
+        and value not in ("", ".", "..")
+        and safe_segment.fullmatch(value)
+    )
+
+
+def safe_relative(value):
+    if not isinstance(value, str) or not value or "\\" in value:
+        return False
+    candidate = PurePosixPath(value)
+    return (
+        not candidate.is_absolute()
+        and all(part not in ("", ".", "..") for part in candidate.parts)
+        and all(safe_segment.fullmatch(part) for part in candidate.parts)
+    )
+
+
+try:
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    fail(f"cannot read build metadata: {error}")
+if not isinstance(data, dict):
+    fail("build metadata must be a JSON object")
+
+app = data.get("app")
+app_file = app.get("file") if isinstance(app, dict) else None
+if not safe_relative(app_file) or not app_file.endswith(".bin"):
+    fail("unsafe app file")
+app_name = PurePosixPath(app_file).name[:-4]
+if not safe_name(app_name):
+    fail("unsafe app name")
+
+extra_args = data.get("extra_esptool_args", {})
+target = extra_args.get("chip", "esp32") if isinstance(extra_args, dict) else None
+if not safe_name(target):
+    fail("unsafe target")
+
+settings = data.get("flash_settings")
+if not isinstance(settings, dict) or any(
+    not isinstance(settings.get(key), str)
+    or not safe_segment.fullmatch(settings[key])
+    for key in ("flash_mode", "flash_freq", "flash_size")
+):
+    fail("unsafe flash settings")
+
+flash_files = data.get("flash_files")
+if not isinstance(flash_files, dict) or not flash_files:
+    fail("flash_files must be a non-empty object")
+for offset, filename in flash_files.items():
+    if not isinstance(offset, str) or not safe_offset.fullmatch(offset):
+        fail("unsafe flash offset")
+    if not safe_relative(filename) or not filename.endswith(".bin"):
+        fail("unsafe flash file")
+expected_files = {"bootloader.bin", "partition-table.bin", f"{app_name}.bin"}
+actual_files = {PurePosixPath(filename).name for filename in flash_files.values()}
+if actual_files != expected_files:
+    fail("flash_files does not name the complete distributable firmware set")
+
+print(f"{app_name}\t{target}")
+PY
+)"; then
+  exit 1
+fi
+IFS=$'\t' read -r APP_NAME TARGET <<< "$METADATA"
+
+if [ -n "$EXPECTED_TARGET" ] && [ "$TARGET" != "$EXPECTED_TARGET" ]; then
+  echo "error: build target $TARGET does not match expected target $EXPECTED_TARGET" >&2
+  exit 1
+fi
+
+REQUIRED_BUILD_FILES=(
+  "$BUILD/bootloader/bootloader.bin"
+  "$BUILD/partition_table/partition-table.bin"
+  "$BUILD/${APP_NAME}.bin"
+  "$BUILD/${APP_NAME}.elf"
+  "$BUILD/${APP_NAME}.map"
+)
+for required_file in "${REQUIRED_BUILD_FILES[@]}"; do
+  if [ ! -f "$required_file" ]; then
+    echo "error: required build file not found: $required_file" >&2
     exit 1
-    ;;
-esac
+  fi
+done
 
 GIT_COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 GIT_REF="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo unknown)"

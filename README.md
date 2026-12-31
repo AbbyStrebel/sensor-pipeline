@@ -136,9 +136,10 @@ Some phases need physical hardware that isn't on hand yet:
   - **ESP32-C6** — RISC-V, **single-core** (+ LP core), Wi-Fi 6 / BLE /
     802.15.4. Secure Boot v2 uses **ECDSA** (not RSA).
   The authoritative list lives in [`tools/targets.sh`](tools/targets.sh);
-  adding a variant is a one-line edit there plus the CI matrices. The
-  same source runs on both — the pure-logic/hardware split (ADR-0001) keeps
-  `processor` architecture-agnostic, so a new variant touches only config/CI.
+  adding a variant is a one-line edit there, and CI reads every target matrix
+  from that output. The same source runs on both — the pure-logic/hardware split
+  (ADR-0001) keeps `processor` architecture-agnostic, so a new variant touches
+  only target configuration.
   The single- vs dual-core contrast is intentional: it makes concurrency
   behavior (e.g. cross-core visibility of shared state) observable on real,
   differing hardware.
